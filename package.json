@@ -1,0 +1,28 @@
+{
+  "name": "myworld",
+  "version": "1.0.0",
+  "description": "A Minecraft-like voxel game built with Three.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/smoke.mjs && node test/light.mjs",
+    "test:browser": "node test/interact.mjs && node test/product.mjs && node test/dimension.mjs && node test/mobile.mjs && node test/achievements.mjs && node test/leaderboard.mjs && node test/ui-polish.mjs && node test/perf-package.mjs && node test/endgame.mjs && node test/expedition.mjs && node test/journey.mjs",
+    "test:journey": "node test/journey.mjs",
+    "test:gameplay": "node test/gameplay-logic.mjs && node test/gameplay-release.mjs && node test/gameplay-depth.mjs && node test/gameplay-regions.mjs && node test/gameplay-next.mjs",
+    "test:expedition": "node test/expedition.mjs",
+    "test:endgame": "node test/endgame.mjs",
+    "test:ui-polish": "node test/ui-polish.mjs",
+    "test:perf": "node test/perf-package.mjs",
+    "bench": "node test/benchmark.mjs",
+    "test:stability": "node test/stability.mjs",
+    "test:save-compat": "node test/save-compat.mjs",
+    "test:ci": "npm test && npm run test:browser && npm run test:gameplay && npm run test:stability && npm run test:save-compat && npm run build"
+  },
+  "devDependencies": {
+    "playwright": "^1.61.1",
+    "three": "^0.185.1",
+    "vite": "^8.1.5"
+  }
+}

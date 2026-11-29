@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#222222" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>MyWorld — 体素沙盒</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+    #app { width: 100%; height: 100%; }
+    canvas { display: block; }
+
+    /* ---------- 准星 ---------- */
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 22px; height: 22px; pointer-events: none; z-index: 10; mix-blend-mode: difference;
+    }
+    #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; }
+    #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
+    #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+
+    /* ---------- HUD ---------- */
+    #hud { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; pointer-events: none; display: flex; flex-direction: column; align-items: center; padding-bottom: 8px; }
+    #bars { display: flex; justify-content: space-between; width: 182px; margin-bottom: 4px; }
+    .bar { display: flex; gap: 0; }
+    .bar i { width: 9px; height: 9px; margin-right: -1px; background-size: contain; image-rendering: pixelated; }
+
+    #hotbar { display: flex; background: rgba(0,0,0,0.35); border: 2px solid rgba(0,0,0,0.6); border-radius: 2px; pointer-events: none; }
+    .slot {
+      width: 44px; height: 44px; border: 2px solid rgba(255,255,255,0.15);
+      display: flex; align-items: center; justify-content: center; position: relative; background: rgba(20,20,20,0.4);
+      pointer-events: auto; transition: transform .05s;
+    }
+    .slot .slot-number { position: absolute; left: 3px; top: 1px; color: #cccccc; font-size: 10px; font-weight: bold; text-shadow: 1px 1px 0 #000; pointer-events: none; }
+    .slot.selected { border-color: #ffffa0; box-shadow: inset 0 0 0 2px #ffffa0, 0 0 8px rgba(255,255,160,0.45); background: rgba(40,40,40,0.65); z-index: 1; }
+    .slot.selected .slot-number { color: #ffffa0; }
+    .slot:hover { background: rgba(60,60,60,0.5); }
+    .slot:active { transform: scale(0.96); }
+    .slot canvas { image-rendering: pixelated; width: 32px; height: 32px; }
+    .slot .count { position: absolute; right: 2px; bottom: 0; color: #fff; font-size: 13px; font-weight: bold; text-shadow: 1px 1px 0 #333; }
+    .slot .durability { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 2px; background: #333; }
+    .slot .durability > div { height: 100%; background: #0f0; }
+
+    /* ---------- 标题画面 ---------- */
+    #title-screen {
+      position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: linear-gradient(rgba(0,0,0,0.25), rgba(0,0,0,0.55)); color: #fff;
+    }
+    #title-screen h1 {
+      font-size: 72px; letter-spacing: 4px; margin-bottom: 12px; color: #fff;
+      text-shadow: 3px 3px 0 #3f3f3f, 6px 6px 0 rgba(0,0,0,0.4); font-weight: 900;
+    }
+    #title-screen .subtitle { color: #ff0; font-size: 18px; margin-bottom: 60px; transform: rotate(-4deg); text-shadow: 2px 2px 0 #3f3f00; }
+    #title-screen { overflow-y: auto; }
+    #title-screen .subtitle { margin-bottom: 18px; }
+    #world-setup { width:min(320px, calc(100vw - 28px)); display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin: 5px 0; }
+    #world-setup label { display:flex; align-items:center; gap:6px; }
+    #world-setup select { min-height:36px; flex:1; min-width:0; }
+    #world-rule-description { grid-column:1 / -1; font-size:12px; line-height:1.4; min-height:1.5em; }
+    #title-screen button.mc-btn:disabled { cursor:default; opacity:.65; }
+    #return-title-row[hidden], #chest-resupply[hidden], #btn-daily-retry[hidden] { display:none; }
+    @media (max-height: 640px) { #title-screen { justify-content: safe center; } }
+    .mc-btn {
+      width: 320px; padding: 12px 0; margin: 6px 0; text-align: center; cursor: pointer; font-size: 18px; color: #eee;
+      background: linear-gradient(#8b8b8b, #6f6f6f); border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255,255,255,0.35), inset -2px -2px 0 rgba(0,0,0,0.4);
+      text-shadow: 2px 2px 0 rgba(0,0,0,0.5); user-select: none;
+    }
+    .mc-btn:hover { background: linear-gradient(#7f9fcf, #5f7fb8); color: #ffffa0; }
+    #title-hint { position: absolute; bottom: 20px; color: #ccc; font-size: 14px; }
+
+    /* ---------- 通用界面（背包/工作台/熔炉） ---------- */
+    .panel {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50;
+      background: #c6c6c6; border: 3px solid; border-color: #fff #555 #555 #fff;
+      box-shadow: 0 0 0 3px #000, 0 10px 40px rgba(0,0,0,0.6); padding: 14px; display: none; user-select: none;
+    }
+    .panel h3 { font-size: 15px; color: #3f3f3f; margin-bottom: 8px; font-weight: normal; }
+    .grid { display: flex; flex-wrap: wrap; }
+    .ui-slot {
+      width: 40px; height: 40px; background: #8b8b8b; border: 2px solid; border-color: #373737 #fff #fff #373737;
+      display: flex; align-items: center; justify-content: center; position: relative; cursor: pointer;
+      transition: transform .05s;
+    }
+    .ui-slot.selected { border-color: #ffffa0; box-shadow: inset 0 0 0 1px #ffffa0; }
+    .ui-slot:hover { background: #9a9a9a; }
+    .ui-slot:active { transform: scale(0.96); }
+    .ui-slot canvas { image-rendering: pixelated; width: 30px; height: 30px; pointer-events: none; }
+    .ui-slot .count { position: absolute; right: 2px; bottom: 0; color: #fff; font-size: 12px; font-weight: bold; text-shadow: 1px 1px 0 #333; pointer-events: none; }
+    .ui-slot .durability { position: absolute; left: 3px; right: 3px; bottom: 2px; height: 2px; background: #333; pointer-events: none; }
+    .ui-slot .durability > div { height: 100%; background: #0f0; }
+    .ui-slot.result { background: #a0a0a0; }
+    .arrow { display:flex; align-items:center; justify-content:center; color:#555; font-size:22px; width: 34px; }
+    .row { display: flex; align-items: center; }
+
+    /* 鼠标上的物品 */
+    #cursor-item { position: fixed; z-index: 200; pointer-events: none; display: none; }
+    #cursor-item canvas { image-rendering: pixelated; width: 36px; height: 36px; }
+    #cursor-item .count { position: absolute; right: 0; bottom: -2px; color: #fff; font-size: 13px; font-weight: bold; text-shadow: 1px 1px 0 #333; }
+
+    /* ---------- 提示/调试 ---------- */
+    #debug { position: fixed; left: 8px; top: 8px; color: #fff; font-size: 12px; text-shadow: 1px 1px 0 #000; z-index: 20; white-space: pre; pointer-events: none; display: none; font-family: Consolas, monospace; }
+    #toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); color: #fff; font-size: 15px; text-shadow: 1px 1px 0 #000; z-index: 30; opacity: 0; transition: opacity .3s; pointer-events: none; }
+    #vignette-hurt { position: fixed; inset: 0; z-index: 15; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(255,0,0,0.45) 100%); opacity: 0; transition: opacity .15s; }
+    #death-screen { position: fixed; inset: 0; z-index: 90; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(120,0,0,0.5); color: #fff; }
+    #death-screen h1 { font-size: 48px; text-shadow: 3px 3px 0 #300; margin-bottom: 30px; }
+    #pause-hint { position: fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index: 80; color:#fff; font-size: 20px; text-shadow: 2px 2px 0 #000; display:none; text-align:center; line-height: 2; cursor: pointer; padding: 18px 28px; background: rgba(0,0,0,0.55); border-radius: 8px; pointer-events: auto; }
+    #interaction-hint { position:fixed; left:50%; top:calc(50% + 28px); transform:translateX(-50%); pointer-events:none; z-index:20; padding:5px 9px; background:#151c17e8; color:#fff4db; border-radius:3px; font-size:13px; }
+    #chest-transfer[aria-pressed="true"] { background:#174e38; color:#fff; }
+    .mc-btn:focus-visible, .recipe-btn:focus-visible, .ui-slot:focus-visible, .slot:focus-visible, .touch-btn:focus-visible { outline: 2px solid #ffffa0; outline-offset: 2px; }
+
+    /* ---------- 配方书 ---------- */
+    #recipe-book-panel { width: 440px; max-height: 520px; flex-direction: column; }
+    #recipe-book-panel h3 { display: flex; justify-content: space-between; align-items: center; }
+    #recipe-list { max-height: 440px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .recipe-row { display: flex; align-items: center; gap: 10px; padding: 4px 6px; cursor: pointer; background: rgba(0,0,0,0.08); border: 2px solid transparent; }
+    .recipe-row:hover { background: rgba(0,0,0,0.18); border-color: #555; }
+    .recipe-row.disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+    .recipe-row .recipe-out { display: flex; align-items: center; gap: 6px; min-width: 110px; font-weight: bold; color: #222; }
+    .recipe-row .recipe-ingredients { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .recipe-ing { display: flex; align-items: center; gap: 2px; background: rgba(0,0,0,0.15); padding: 1px 4px; border-radius: 2px; font-size: 12px; }
+    .recipe-ing canvas { width: 16px; height: 16px; image-rendering: pixelated; }
+    .recipe-btn { font-size: 13px; padding: 4px 8px; background: linear-gradient(#9b9b9b, #7f7f7f); border: 2px solid #000; color: #fff; cursor: pointer; text-shadow: 1px 1px 0 #333; }
+    .recipe-btn:hover { background: linear-gradient(#7f9fcf, #5f7fb8); color: #ffffa0; }
+
+    /* ---------- 响应式（移动端） ---------- */
+    @media (max-width: 720px) {
+      #title-screen h1 { font-size: 46px; letter-spacing: 2px; }
+      #title-screen .subtitle { font-size: 14px; margin-bottom: 36px; }
+      .mc-btn { width: 90vw; max-width: 360px; font-size: 16px; }
+      #title-hint { font-size: 12px; padding: 0 12px; text-align: center; }
+      #seed-display { font-size: 12px; }
+      .panel { width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important; transform: none !important; max-height: none !important; overflow-y: auto; padding: 10px; }
+      .panel h3 { font-size: 15px; }
+      .grid { justify-content: center; }
+      .panel .grid { max-width: 100%; }
+      .ui-slot { width: clamp(32px, calc((100vw - 28px) / 9), 40px); height: clamp(32px, calc((100vw - 28px) / 9), 40px); }
+      .ui-slot canvas { width: min(34px, 86%); height: auto; }
+      #hotbar { transform: scale(0.85); transform-origin: bottom center; }
+      #bars { transform: scale(0.9); transform-origin: bottom center; }
+      #crosshair { width: 18px; height: 18px; }
+      .touch-btn { width: 64px; height: 64px; font-size: 22px; }
+      #touch-attack { right: 84px; bottom: 84px; }
+      #touch-use { right: 16px; bottom: 156px; }
+      #touch-jump { right: 16px; bottom: 24px; }
+      #touch-prev, #touch-next { bottom: 96px; }
+      #touch-inventory { right: 16px; top: 16px; width: 52px; height: 52px; font-size: 13px; }
+    }
+
+    /* ---------- 设置面板 ---------- */
+    #settings-panel .setting-row { display: flex; justify-content: space-between; align-items: center; font-size: 15px; color: #3f3f3f; }
+    #settings-panel .setting-row input[type="range"] { width: 180px; }
+    #settings-panel .setting-row input[type="checkbox"] { width: 18px; height: 18px; }
+    #settings-panel .setting-row select { padding: 2px 6px; }
+    #settings-panel .setting-row .mc-btn { width: auto; }
+
+    /* ---------- 成就面板 ---------- */
+    #achievements-panel { width: 420px; max-height: 520px; overflow-y: auto; flex-direction: column; gap: 10px; }
+    #achievements-panel .ach-progress { font-size: 14px; color: #3f3f3f; margin-bottom: 4px; }
+    #achievements-panel .ach-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
+    #achievements-panel .ach-row { display: flex; align-items: center; gap: 10px; padding: 8px; background: rgba(0,0,0,0.06); border: 2px solid transparent; }
+    #achievements-panel .ach-row.unlocked { background: rgba(0,160,0,0.08); border-color: #5a5; }
+    #achievements-panel .ach-row.locked { opacity: 0.55; }
+    #achievements-panel .ach-icon { width: 32px; height: 32px; background: #8b8b8b; border: 2px solid; border-color: #fff #555 #555 #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+    #achievements-panel .ach-info { flex: 1; }
+    #achievements-panel .ach-name { font-weight: bold; font-size: 14px; color: #222; }
+    #achievements-panel .ach-desc { font-size: 12px; color: #555; }
+    #achievements-panel .ach-footer { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+
+    /* ---------- 统计面板 ---------- */
+    #stats-panel { width: 420px; max-height: 520px; overflow-y: auto; flex-direction: column; gap: 10px; }
+    #stats-panel h4 { font-size: 14px; color: #3f3f3f; margin: 0 0 4px; border-bottom: 2px solid rgba(0,0,0,0.1); padding-bottom: 2px; }
+    #stats-panel .stats-section { display: flex; flex-direction: column; gap: 4px; }
+    #stats-panel .stats-row { display: flex; justify-content: space-between; font-size: 13px; color: #222; padding: 3px 4px; }
+    #stats-panel .stats-row:nth-child(even) { background: rgba(0,0,0,0.05); }
+    #stats-panel .stats-list { display: flex; flex-direction: column; gap: 4px; max-height: 140px; overflow-y: auto; }
+    #stats-panel .stats-entry { display: flex; justify-content: space-between; font-size: 12px; padding: 4px; background: rgba(0,0,0,0.06); }
+    #stats-panel .stats-entry .rank { width: 22px; font-weight: bold; color: #555; }
+    #stats-panel .stats-entry .score { font-weight: bold; color: #2a2; }
+
+    /* ---------- 新手引导 ---------- */
+    #tutorial-welcome { position: fixed; inset: 0; z-index: 110; background: rgba(0,0,0,0.75); display: none; align-items: center; justify-content: center; color: #222; }
+    #tutorial-welcome .box { width: 560px; background: #c6c6c6; border: 4px solid; border-color: #fff #555 #555 #fff; box-shadow: 0 0 0 4px #000; padding: 28px; text-align: center; }
+    #tutorial-welcome h2 { font-size: 32px; margin-bottom: 18px; color: #3f3f3f; }
+    #tutorial-welcome .hints { text-align: left; line-height: 1.8; margin: 18px 0; font-size: 15px; }
+    #tutorial-welcome .hints code { background: rgba(0,0,0,0.15); padding: 1px 5px; border-radius: 2px; }
+
+    /* ---------- 目标条 ---------- */
+    #objective-strip { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 25; background: rgba(0,0,0,0.55); color: #fff; padding: 6px 18px; border-radius: 4px; font-size: 15px; text-shadow: 1px 1px 0 #000; pointer-events: none; display: none; }
+
+    /* ---------- 触控层 ---------- */
+    #touch-layer { position: fixed; inset: 0; z-index: 5; display: none; user-select: none; touch-action: none; pointer-events: none; }
+    .touch-zone { position: absolute; top: 0; bottom: 0; width: 50%; pointer-events: auto; }
+    #touch-joystick-zone { left: 0; }
+    #touch-look-zone { right: 0; }
+    #touch-joystick-knob {
+      position: absolute; width: 64px; height: 64px; border-radius: 50%;
+      background: rgba(255,255,255,0.22); border: 3px solid rgba(255,255,255,0.45);
+      pointer-events: none; display: none; transform: translate(-50%, -50%);
+    }
+    .touch-btn {
+      position: absolute; width: 72px; height: 72px; border-radius: 50%;
+      background: rgba(255,255,255,0.18); border: 2px solid rgba(255,255,255,0.35);
+      color: #fff; font-size: 26px; display: flex; align-items: center; justify-content: center;
+      pointer-events: auto; user-select: none; text-shadow: 1px 1px 0 rgba(0,0,0,0.5);
+    }
+    .touch-btn:active { background: rgba(255,255,255,0.35); }
+    #touch-attack { right: 104px; bottom: 104px; }
+    #touch-use { right: 24px; bottom: 190px; }
+    #touch-jump { right: 24px; bottom: 34px; font-size: 22px; }
+    #touch-prev, #touch-next { bottom: 116px; width: 52px; height: 52px; font-size: 24px; }
+    #touch-prev { left: 50%; margin-left: -122px; }
+    #touch-next { left: 50%; margin-left: 70px; }
+    #touch-inventory { right: 24px; top: 24px; width: 56px; height: 56px; font-size: 14px; border-radius: 12px; }
+    #touch-sneak { left: 18px; bottom: 108px; height: 44px; width: 52px; font-size: 13px; border-radius: 9px; }
+    #touch-sneak[aria-pressed="true"] { background: #275345e8; }
+
+    /* ---------- 物品提示 ---------- */
+    #item-tooltip { position: fixed; z-index: 200; background: rgba(16,16,16,0.92); color: #fff; padding: 5px 9px; border: 2px solid #555; border-radius: 3px; font-size: 13px; pointer-events: none; display: none; box-shadow: 2px 2px 6px rgba(0,0,0,0.4); }
+    #item-tooltip .name { color: #ffffa0; font-weight: bold; margin-bottom: 2px; }
+    #item-tooltip .hint { color: #ccc; font-size: 12px; }
+  </style>
+  <link rel="stylesheet" href="/src/expedition.css">
+</head>
+<body>
+  <div id="app"></div>
+  <div id="crosshair"></div>
+  <div id="hud">
+    <div id="bars">
+      <div class="bar" id="health-bar"></div>
+      <div class="bar" id="hunger-bar"></div>
+      <div id="travel-reserve" hidden></div>
+      <div id="dive-air" hidden></div>
+    </div>
+    <div id="hotbar"></div>
+  </div>
+  <div id="debug"></div>
+  <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="vignette-hurt"></div>
+  <div id="cursor-item"><canvas width="16" height="16"></canvas><span class="count"></span></div>
+
+  <div id="title-screen">
+    <h1>MyWorld</h1>
+    <div class="subtitle">高保真体素沙盒 · Three.js</div>
+    <div id="seed-display">种子：<span id="seed-value">-</span></div>
+    <div id="world-setup">
+      <label>存档 <select id="world-slot" disabled><option value="main">世界 1</option><option value="world-2">世界 2</option><option value="world-3">世界 3</option></select></label>
+      <label>规则 <select id="world-mode" aria-describedby="world-rule-description" disabled><option value="building">建造</option><option value="survival" selected>生存</option><option value="expedition">远行</option></select></label>
+      <div id="world-rule-description" aria-live="polite"></div>
+    </div>
+    <button type="button" class="mc-btn" id="btn-play" disabled>进入新世界</button>
+    <button type="button" class="mc-btn" id="btn-continue" style="display:none" disabled>继续选择的世界</button>
+    <div class="mc-btn" id="btn-copy-seed">复制种子</div>
+    <div class="mc-btn" id="btn-daily">每日挑战</div>
+    <button type="button" class="mc-btn" id="btn-daily-retry" hidden>同种子重试</button>
+    <div class="mc-btn" id="btn-achievements-title">成就</div>
+    <div class="mc-btn" id="btn-stats-title">统计</div>
+    <div class="mc-btn" id="btn-settings-title">设置</div>
+    <div id="title-hint">WASD 移动 · 空格跳跃 / 爬梯 · 左键挖掘 · 右键交互 · E 背包 · M 地图 · 1-9 快捷栏</div>
+  </div>
+
+  <div id="death-screen">
+    <h1>你死了！</h1>
+    <div id="death-stats" style="margin-bottom:24px;text-align:center;line-height:1.8;font-size:16px;display:none"></div>
+    <p id="death-recovery" hidden></p>
+    <div class="mc-btn" id="btn-respawn">重生</div>
+  </div>
+  <button type="button" id="pause-hint">游戏已暂停<br>点击继续</button>
+  <div id="interaction-hint" hidden></div>
+
+  <div id="expedition-hud" hidden>
+    <span id="expedition-needle" aria-hidden="true" hidden>▲</span>
+    <span id="expedition-bearing"></span>
+  </div>
+  <button type="button" id="expedition-toggle" aria-keyshortcuts="M" hidden>地图 <kbd>M</kbd></button>
+  <div id="fishing-status" role="status" hidden></div>
+  <div id="journey-status" role="status" hidden></div>
+  <div id="ecology-status" role="status" hidden></div>
+  <div id="recovery-status" hidden></div>
+  <div id="daily-status" hidden></div>
+  <div id="realm-trial-status" role="status" hidden></div>
+  <section id="expedition-panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="expedition-heading">
+    <header class="expedition-header">
+      <div>
+        <div id="expedition-location"></div>
+        <h2 id="expedition-heading">远行图册</h2>
+      </div>
+      <button type="button" id="expedition-close">返回游戏</button>
+    </header>
+    <div class="expedition-body">
+      <div class="expedition-map-sheet">
+        <div class="expedition-tools">
+          <label>地图跨度
+            <select id="expedition-span">
+              <option value="256">256 格</option>
+              <option value="512" selected>512 格</option>
+              <option value="1024">1024 格</option>
+            </select>
+          </label>
+          <button type="button" id="expedition-home">查看出生点</button>
+        </div>
+        <figure class="expedition-figure">
+          <canvas id="expedition-map" width="512" height="512" role="img" aria-label="北方在上，显示当前位置周围的地形、出生点和地标"></canvas>
+          <span class="expedition-north" aria-hidden="true">▲<br>北</span>
+        </figure>
+        <div class="expedition-legend">
+          <span class="map-you">当前位置</span>
+          <span class="map-home">出生点</span>
+          <span class="map-new">未登记</span>
+          <span class="map-done">已登记</span>
+        </div>
+      </div>
+      <div class="expedition-notes">
+        <section id="expedition-journey" aria-labelledby="journey-title" hidden>
+          <h3 id="journey-title"></h3>
+          <p id="journey-copy"></p>
+          <div id="journey-signal" hidden>
+            <label for="journey-strength" id="journey-direction"></label>
+            <meter id="journey-strength" min="0" max="4" high="3" optimum="4" value="0"></meter>
+          </div>
+          <div id="journey-actions"></div>
+        </section>
+        <h3>地标</h3>
+        <p id="expedition-clue"></p>
+        <ul id="expedition-sites"></ul>
+        <details id="expedition-fieldwork">
+          <summary>远行手记</summary>
+          <div id="fieldwork-actions"></div>
+        </details>
+        <h3>勘察奖励 <small id="expedition-progress"></small></h3>
+        <ul id="expedition-tasks"></ul>
+        <div id="expedition-trade-section" hidden>
+          <h3>营地交换</h3>
+          <ul id="expedition-trades"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 背包界面 -->
+  <div class="panel" id="inventory-panel">
+    <h3>合成 <span class="recipe-btn" id="btn-inv-close" style="font-size:12px">关闭</span></h3>
+    <div class="row">
+      <div class="grid" id="craft-2x2" style="width:80px"></div>
+      <div class="arrow">➜</div>
+      <div class="ui-slot result" id="craft-2x2-result"></div>
+      <div style="display:flex;flex-direction:column;justify-content:center;margin-left:10px">
+        <div class="recipe-btn" id="btn-recipe-inv">配方书</div>
+      </div>
+      <div style="margin-left:16px;display:flex;align-items:center;gap:4px">
+        <span style="font-size:13px;color:#3f3f3f">盔甲</span>
+        <div class="grid" id="inv-armor" style="width:160px"></div>
+      </div>
+    </div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 工作台界面 -->
+  <div class="panel" id="crafting-panel">
+    <h3>工作台 <span class="recipe-btn" id="btn-craft-close" style="font-size:12px">关闭</span></h3>
+    <div class="row">
+      <div class="grid" id="craft-3x3" style="width:120px"></div>
+      <div class="arrow">➜</div>
+      <div class="ui-slot result" id="craft-3x3-result"></div>
+      <div style="display:flex;flex-direction:column;justify-content:center;margin-left:10px">
+        <div class="recipe-btn" id="btn-recipe-craft">配方书</div>
+      </div>
+      <div style="margin-left:16px;display:flex;align-items:center;gap:4px">
+        <span style="font-size:13px;color:#3f3f3f">盔甲</span>
+        <div class="grid" id="craft-armor" style="width:160px"></div>
+      </div>
+    </div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="craft-inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="craft-inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 熔炉界面 -->
+  <div class="panel" id="furnace-panel">
+    <h3>熔炉 <span class="recipe-btn" id="btn-furnace-close" style="font-size:12px">关闭</span></h3>
+    <div class="row">
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <div class="ui-slot" id="furnace-input"></div>
+        <div style="text-align:center;font-size:16px" id="furnace-flame">🔥</div>
+        <div class="ui-slot" id="furnace-fuel"></div>
+      </div>
+      <div class="arrow">➜</div>
+      <div class="ui-slot result" id="furnace-output"></div>
+    </div>
+    <div style="height:6px;background:#8b8b8b;border:2px solid #373737;margin-top:6px"><div id="furnace-progress" style="height:100%;width:0%;background:#e0a020"></div></div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="furnace-inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="furnace-inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 酿造台界面 -->
+  <div class="panel" id="brewing-panel">
+    <h3>酿造台 <span class="recipe-btn" id="btn-brew-close" style="font-size:12px">关闭</span></h3>
+    <div class="row" style="gap:10px">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">水瓶</span>
+        <div class="grid" style="width:120px">
+          <div class="ui-slot" id="brew-bottle-0"></div>
+          <div class="ui-slot" id="brew-bottle-1"></div>
+          <div class="ui-slot" id="brew-bottle-2"></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">材料</span>
+        <div class="ui-slot" id="brew-ingredient"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">燃料</span>
+        <div class="ui-slot" id="brew-fuel"></div>
+      </div>
+    </div>
+    <div style="height:8px;background:#8b8b8b;border:2px solid #373737;margin-top:8px">
+      <div id="brew-progress" style="height:100%;width:0%;background:#e0a020"></div>
+    </div>
+    <div style="text-align:center;font-size:12px;color:#3f3f3f;margin-top:4px">燃料剩余 <span id="brew-fuel-time">0</span> 秒</div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="brew-inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="brew-inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 附魔台界面 -->
+  <div class="panel" id="enchanting-panel">
+    <h3>附魔台 <span class="recipe-btn" id="btn-enchant-close" style="font-size:12px">关闭</span></h3>
+    <div class="row" style="gap:10px">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">物品</span>
+        <div class="ui-slot" id="enchant-item"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">催化剂</span>
+        <div class="ui-slot" id="enchant-catalyst"></div>
+      </div>
+      <div style="display:flex;align-items:center"><div class="arrow">➜</div></div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+        <span style="font-size:12px;color:#3f3f3f">输出</span>
+        <div class="ui-slot result" id="enchant-output"></div>
+      </div>
+    </div>
+    <div style="margin-top:10px;text-align:center">
+      <div class="mc-btn" id="btn-enchant-do" style="width:100%;padding:8px 0">附魔</div>
+    </div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="enchant-inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="enchant-inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 配方书界面 -->
+  <div class="panel" id="recipe-book-panel">
+    <h3>配方书 <span class="recipe-btn" id="btn-recipe-close" style="font-size:12px">关闭</span></h3>
+    <div id="recipe-list"></div>
+  </div>
+
+  <!-- 箱子界面 -->
+  <div class="panel" id="chest-panel">
+    <h3><span id="chest-name">箱子</span> <button type="button" class="recipe-btn" id="chest-resupply" hidden>就地补给</button> <button type="button" class="recipe-btn" id="chest-transfer" aria-pressed="false" title="也可按住 Shift 点击物品">快速转移</button> <span class="recipe-btn" id="btn-chest-close" style="font-size:12px">关闭</span></h3>
+    <div class="grid" id="chest-slots" style="width:360px"></div>
+    <h3 style="margin-top:12px">物品栏</h3>
+    <div class="grid" id="chest-inv-main" style="width:360px"></div>
+    <div style="height:6px"></div>
+    <div class="grid" id="chest-inv-hotbar" style="width:360px"></div>
+  </div>
+
+  <!-- 设置界面 -->
+  <div class="panel" id="settings-panel" style="width:420px;max-height:520px;overflow-y:auto">
+    <h3>设置</h3>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="setting-row">
+        <label>渲染距离</label>
+        <select id="set-render-distance" style="font-size:14px">
+          <option value="4">4 区块</option>
+          <option value="6">6 区块</option>
+          <option value="8">8 区块</option>
+          <option value="10">10 区块</option>
+          <option value="12">12 区块</option>
+          <option value="14">14 区块</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label for="set-render-scale">渲染精度</label>
+        <select id="set-render-scale">
+          <option value="1">清晰 · 100%</option>
+          <option value="0.8">均衡 · 80%</option>
+          <option value="0.6">流畅 · 60%</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label>鼠标灵敏度 <span id="val-sensitivity">1.0</span></label>
+        <input type="range" id="set-sensitivity" min="0.2" max="3.0" step="0.1" value="1.0">
+      </div>
+      <div class="setting-row">
+        <label>主音量 <span id="val-master-volume">100%</span></label>
+        <input type="range" id="set-master-volume" min="0" max="1" step="0.05" value="1">
+      </div>
+      <div class="setting-row">
+        <label>视野 (FOV) <span id="val-fov">70</span></label>
+        <input type="range" id="set-fov" min="60" max="90" step="1" value="70">
+      </div>
+      <div class="setting-row">
+        <label><input type="checkbox" id="set-debug"> 显示调试信息 (F3)</label>
+      </div>
+      <div class="setting-row">
+        <label>触控模式</label>
+        <select id="set-touch-enabled" style="font-size:14px">
+          <option value="auto">自动</option>
+          <option value="on">开启</option>
+          <option value="off">关闭</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label>触控灵敏度 <span id="val-touch-sensitivity">1.0</span></label>
+        <input type="range" id="set-touch-sensitivity" min="0.3" max="2.5" step="0.1" value="1.0">
+      </div>
+      <div class="setting-row">
+        <label>按钮大小 <span id="val-touch-button-size">1.0</span></label>
+        <input type="range" id="set-touch-button-size" min="0.6" max="1.5" step="0.1" value="1.0">
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-achievements-settings" style="width:100%">成就</div>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-stats-settings" style="width:100%">统计</div>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-copy-seed-settings" style="width:100%">复制世界种子</div>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-screenshot" style="width:100%">截图到剪贴板</div>
+      </div>
+      <div class="setting-row" id="return-title-row" hidden>
+        <button type="button" class="mc-btn" id="btn-return-title" style="width:100%">保存并返回标题</button>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-fullscreen" style="width:100%">切换全屏</div>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-settings-reset" style="width:100%;background:linear-gradient(#b07070,#8f5050)">恢复默认</div>
+      </div>
+      <div class="setting-row">
+        <div class="mc-btn" id="btn-settings-close" style="width:100%">完成</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 成就界面 -->
+  <div class="panel" id="achievements-panel">
+    <h3>成就 <span class="recipe-btn" id="btn-achievements-close" style="font-size:12px">关闭</span></h3>
+    <div class="ach-progress" id="ach-progress">进度：0 / 0</div>
+    <div class="ach-list" id="ach-list"></div>
+    <div class="ach-footer">
+      <div class="mc-btn" id="btn-achievements-copy-seed" style="width:100%">复制世界种子</div>
+      <div class="mc-btn" id="btn-achievements-screenshot" style="width:100%">截图分享</div>
+    </div>
+  </div>
+
+  <!-- 统计/排行榜界面 -->
+  <div class="panel" id="stats-panel">
+    <h3>统计 <span class="recipe-btn" id="btn-stats-close" style="font-size:12px">关闭</span></h3>
+    <div class="stats-section">
+      <h4>本局</h4>
+      <div class="stats-row"><span>分数</span><span id="stats-current-score">0</span></div>
+      <div class="stats-row"><span>游戏时间</span><span id="stats-current-time">0s</span></div>
+      <div class="stats-row"><span>破坏方块</span><span id="stats-current-broken">0</span></div>
+      <div class="stats-row"><span>放置方块</span><span id="stats-current-placed">0</span></div>
+      <div class="stats-row"><span>击杀生物</span><span id="stats-current-kills">0</span></div>
+      <div class="stats-row"><span>死亡</span><span id="stats-current-deaths">0</span></div>
+    </div>
+    <div class="stats-section">
+      <h4>本种子排行</h4>
+      <div class="stats-list" id="stats-seed-list"></div>
+    </div>
+    <div class="stats-section">
+      <h4>全球累计</h4>
+      <div class="stats-row"><span>总对局</span><span id="stats-global-runs">0</span></div>
+      <div class="stats-row"><span>总游戏时间</span><span id="stats-global-time">0s</span></div>
+      <div class="stats-row"><span>破坏方块</span><span id="stats-global-broken">0</span></div>
+      <div class="stats-row"><span>放置方块</span><span id="stats-global-placed">0</span></div>
+      <div class="stats-row"><span>击杀生物</span><span id="stats-global-kills">0</span></div>
+      <div class="stats-row"><span>死亡</span><span id="stats-global-deaths">0</span></div>
+    </div>
+  </div>
+
+  <!-- 新手引导欢迎界面 -->
+  <div id="tutorial-welcome">
+    <div class="box">
+      <h2>欢迎来到 MyWorld</h2>
+      <p>先在这里建一处落脚点，再去看看地平线外有什么。</p>
+      <div class="hints">
+        <p><code>W A S D</code> 移动，<code>空格</code> 跳跃，<code>鼠标</code> 观察四周。</p>
+        <p><code>左键</code> 挖掘方块，<code>右键</code> 放置/交互。</p>
+        <p><code>E</code> 打开背包，<code>1-9</code> 切换快捷栏。</p>
+        <p>想出一趟远门？打开<code>地图 M</code>，追踪旅人营地，那里有一份委托。</p>
+        <p>白天探索、采集资源，夜晚会有怪物出没，记得建造避难所！</p>
+      </div>
+      <div class="mc-btn" id="btn-tutorial-start">开始冒险</div>
+    </div>
+  </div>
+
+  <!-- 首日目标条 -->
+  <div id="objective-strip">目标：找到一棵树并获取原木</div>
+
+  <!-- 物品提示 -->
+  <div id="item-tooltip"><div class="name"></div><div class="hint"></div></div>
+
+  <!-- 触控层 -->
+  <div id="touch-layer">
+    <div class="touch-zone" id="touch-joystick-zone"></div>
+    <div id="touch-joystick-knob"></div>
+    <div class="touch-zone" id="touch-look-zone"></div>
+    <div class="touch-btn" id="touch-attack" aria-label="攻击">⛏</div>
+    <div class="touch-btn" id="touch-use" aria-label="使用">🖐</div>
+    <div class="touch-btn" id="touch-jump" aria-label="跳跃">跳</div>
+    <div class="touch-btn" id="touch-prev" aria-label="上一槽">◀</div>
+    <div class="touch-btn" id="touch-next" aria-label="下一槽">▶</div>
+    <div class="touch-btn" id="touch-inventory" aria-label="打开背包">背包</div>
+    <button type="button" class="touch-btn" id="touch-sneak" aria-pressed="false">潜行</button>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
