@@ -6,6 +6,8 @@ const SETTINGS_KEY = 'myworld_settings';
 export const DEFAULT_SETTINGS = {
   renderDistance: 6,
   renderScale: 1,
+  graphics: 'auto',
+  exposure: 1,
   sensitivity: 1.0,
   masterVolume: 1.0,
   fov: 70,
@@ -28,6 +30,10 @@ export class Settings {
       if (raw) {
         const parsed = JSON.parse(raw);
         this.values = { ...DEFAULT_SETTINGS, ...parsed };
+        if (!Number.isFinite(this.values.exposure) || this.values.exposure < .6 || this.values.exposure > 1.6) {
+          this.values.exposure = DEFAULT_SETTINGS.exposure;
+        }
+        if (!['auto','performance','balanced','ultra'].includes(this.values.graphics)) this.values.graphics = 'auto';
       }
     } catch (e) {
       console.warn('settings load failed', e);
@@ -56,13 +62,13 @@ export class Settings {
     if (game.dimManager?.world) {
       game.dimManager.world.renderDistance = this.values.renderDistance;
     }
+    game.graphics?.setProfile(this.values.graphics);
     if (game.renderer) {
       const cap = game.touch?.active ? 1.5 : 2;
       const scale = [0.6, 0.8, 1].includes(this.values.renderScale) ? this.values.renderScale : 1;
       const ratio = Math.min(devicePixelRatio, cap) * scale;
       if (game.renderer.getPixelRatio() !== ratio) {
         game.renderer.setPixelRatio(ratio);
-        if (game.running && (game.paused || game.controlsPaused)) game.renderer.render(game.scene, game.camera);
       }
     }
 
@@ -78,6 +84,7 @@ export class Settings {
     if (game.camera) {
       game.camera.fov = this.values.fov;
       game.camera.updateProjectionMatrix();
+      if (game.running && (game.paused || game.controlsPaused)) game.graphics?.render();
     }
 
     if (game.ui) {

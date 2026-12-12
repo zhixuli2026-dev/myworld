@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { Chunk, CHUNK_SIZE, WORLD_HEIGHT, SEA_LEVEL } from './chunk.js';
 import { WorldGen, placeTree, placeDungeon, placeMineshaft, placeVillage } from './worldgen.js';
 import { Mesher, makeChunkMaterial, makeFluidMaterial, makeCrossMaterial, buffersToGeometry } from './mesher.js';
+import { meadowMesh } from '../render/meadow.js';
+import { WATER_LAYER, SHADOW_LAYER } from '../render/layers.js';
 import { LightEngine } from './light.js';
 import { BLOCKS, B } from '../blocks.js';
 import { CropGrowth } from './crop-growth.js';
@@ -588,7 +590,7 @@ export class World {
 
   buildMesh(chunk) {
     this.editMeshes.delete(chunk);
-    const { solid, fluid, cross } = this.mesher.build(chunk);
+    const { solid, fluid, cross, grass } = this.mesher.build(chunk);
     this.disposeMesh(chunk);
     // 调试：记录建网格时的光照状态
     (this._meshLog = this._meshLog || []).push({
@@ -603,17 +605,21 @@ export class World {
       if (!g) return null;
       const mesh = new THREE.Mesh(g, mat);
       mesh.matrixAutoUpdate = false;
+      if (mat === this.matFluid) mesh.layers.set(WATER_LAYER);
+      else mesh.layers.enable(SHADOW_LAYER);
       this.scene.add(mesh);
       return mesh;
     };
     chunk.meshSolid = add(solid, this.matSolid);
     chunk.meshFluid = add(fluid, this.matFluid);
     chunk.meshCross = add(cross, this.matCross);
+    chunk.meshGrass = meadowMesh(grass);
+    if (chunk.meshGrass) this.scene.add(chunk.meshGrass);
     chunk.dirty = false;
   }
 
   disposeMesh(chunk) {
-    for (const key of ['meshSolid', 'meshFluid', 'meshCross']) {
+    for (const key of ['meshSolid', 'meshFluid', 'meshCross', 'meshGrass']) {
       const m = chunk[key];
       if (m) {
         this.scene.remove(m);

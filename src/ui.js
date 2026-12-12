@@ -406,6 +406,8 @@ export class UI {
     $('return-title-row').hidden = !this.game.running;
     const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
     const setChecked = (id, val) => { const el = $(id); if (el) el.checked = val; };
+    setVal('set-graphics', s.get('graphics'));
+    setVal('set-exposure', s.get('exposure'));
     setVal('set-render-distance', s.get('renderDistance'));
     setVal('set-render-scale', s.get('renderScale'));
     setVal('set-sensitivity', s.get('sensitivity'));
@@ -417,6 +419,15 @@ export class UI {
     setVal('set-touch-button-size', s.get('touchButtonSize'));
     this.updateSettingLabels();
 
+    $('set-graphics').onchange = (e) => {
+      s.set('graphics', e.target.value);
+      s.apply();
+    };
+    $('set-exposure').oninput = (e) => {
+      s.set('exposure', +e.target.value);
+      s.apply();
+      this.updateSettingLabels();
+    };
     $('set-render-distance').onchange = (e) => {
       s.set('renderDistance', +e.target.value);
       s.apply(this.game);
@@ -463,6 +474,7 @@ export class UI {
   updateSettingLabels() {
     const s = this.game.settings;
     const label = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    label('val-exposure', Math.round(s.get('exposure') * 100) + '%');
     label('val-sensitivity', s.get('sensitivity').toFixed(1));
     label('val-master-volume', Math.round(s.get('masterVolume') * 100) + '%');
     label('val-fov', String(s.get('fov')));

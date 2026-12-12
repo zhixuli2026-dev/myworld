@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHADOW_LAYER } from './render/layers.js';
 import { B } from './blocks.js';
 import { ItemStack } from './inventory.js';
 
@@ -15,6 +16,7 @@ export class Boat {
     const plank = (x, y, z, w, h, l, material) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), material);
       mesh.position.set(x, y, z);
+      mesh.layers.enable(SHADOW_LAYER);
       this.mesh.add(mesh);
     };
     plank(0, 0.04, 0, 1.12, 0.16, 1.8, wood);

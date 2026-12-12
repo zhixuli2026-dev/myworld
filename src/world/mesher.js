@@ -2,18 +2,20 @@
 import * as THREE from 'three';
 import { BLOCKS } from '../blocks.js';
 import { textureIndex, buildAtlas } from '../textures.js';
+import { layer } from '../render/surfaces.js';
+import { terrainMaterial } from '../render/terrain.js';
 import { Chunk, CHUNK_SIZE, WORLD_HEIGHT } from './chunk.js';
 
 export const atlas = buildAtlas();
 
 // 六个面：方向向量 + 四个顶点（逆时针，外法线）
 const FACES = [
-  { dir: [-1, 0, 0], corners: [[0,1,0],[0,0,0],[0,1,1],[0,0,1]], shade: 0.62 }, // -x
-  { dir: [1, 0, 0],  corners: [[1,1,1],[1,0,1],[1,1,0],[1,0,0]], shade: 0.62 }, // +x
-  { dir: [0, -1, 0], corners: [[1,0,1],[0,0,1],[1,0,0],[0,0,0]], shade: 0.5 },  // -y
-  { dir: [0, 1, 0],  corners: [[0,1,1],[1,1,1],[0,1,0],[1,1,0]], shade: 1.0 },  // +y
-  { dir: [0, 0, -1], corners: [[1,0,0],[0,0,0],[1,1,0],[0,1,0]], shade: 0.8 },  // -z
-  { dir: [0, 0, 1],  corners: [[0,0,1],[1,0,1],[0,1,1],[1,1,1]], shade: 0.8 },  // +z
+  { dir: [-1, 0, 0], corners: [[0,1,0],[0,0,0],[0,1,1],[0,0,1]] }, // -x
+  { dir: [1, 0, 0],  corners: [[1,1,1],[1,0,1],[1,1,0],[1,0,0]] }, // +x
+  { dir: [0, -1, 0], corners: [[1,0,1],[0,0,1],[1,0,0],[0,0,0]] },  // -y
+  { dir: [0, 1, 0],  corners: [[0,1,1],[1,1,1],[0,1,0],[1,1,0]] },  // +y
+  { dir: [0, 0, -1], corners: [[1,0,0],[0,0,0],[1,1,0],[0,1,0]] },  // -z
+  { dir: [0, 0, 1],  corners: [[0,0,1],[1,0,1],[0,1,1],[1,1,1]] },  // +z
 ];
 
 for (const face of FACES) {
@@ -28,69 +30,9 @@ for (const face of FACES) {
 }
 const isOpaqueId = Uint8Array.from(BLOCKS, (def) => Number(!!def?.opaque));
 
-// 面着色材质：纹理 × AO × max(天光×昼夜系数, 方块光)
-export function makeChunkMaterial() {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      map: { value: atlas.texture },
-      skyBrightness: { value: 1.0 },   // 昼夜系数 0.05-1
-      fogColor: { value: new THREE.Color(0xbed7ff) },
-      fogNear: { value: 60 },
-      fogFar: { value: 140 },
-    },
-    vertexShader: `
-      attribute float shade;
-      attribute vec2 light;
-      varying vec2 vUv;
-      varying vec3 vColor;
-      varying vec2 vLight;
-      varying float vDepth;
-      void main() {
-        vUv = uv;
-        vColor = vec3(shade);
-        vLight = light;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vDepth = -mv.z;
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D map;
-      uniform float skyBrightness;
-      uniform vec3 fogColor;
-      uniform float fogNear, fogFar;
-      varying vec2 vUv;
-      varying vec3 vColor;
-      varying vec2 vLight;
-      varying float vDepth;
-      void main() {
-        vec4 tex = texture2D(map, vUv);
-        if (tex.a < 0.4) discard;
-        float light = max(vLight.x * skyBrightness, vLight.y);
-        light = max(light, 0.03);
-        vec3 col = tex.rgb * vColor * light;
-        float f = smoothstep(fogNear, fogFar, vDepth);
-        col = mix(col, fogColor, f);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-}
-
-export function makeFluidMaterial() {
-  const m = makeChunkMaterial();
-  m.transparent = true;
-  m.depthWrite = false;
-  m.side = THREE.DoubleSide; // 从水下也能看到水面
-  m.fragmentShader = m.fragmentShader.replace('gl_FragColor = vec4(col, 1.0);', 'gl_FragColor = vec4(col, tex.a * 0.78);');
-  return m;
-}
-
-export function makeCrossMaterial() {
-  const m = makeChunkMaterial();
-  m.side = THREE.DoubleSide;
-  return m;
-}
+export const makeChunkMaterial = () => terrainMaterial(atlas, 'solid');
+export const makeFluidMaterial = () => terrainMaterial(atlas, 'fluid');
+export const makeCrossMaterial = () => terrainMaterial(atlas, 'cross');
 
 const { cols: ATLAS_COLS, rows: ATLAS_ROWS } = atlas;
 
@@ -151,8 +93,8 @@ export class Mesher {
       }
     }
 
-    const buffer = () => ({ pos: [], uv: [], shade: [], light: [], idx: [] });
-    const solid = buffer(), fluid = buffer(), cross = buffer();
+    const buffer = () => ({ pos: [], uv: [], shade: [], light: [], surface: [], idx: [] });
+    const solid = buffer(), fluid = buffer(), cross = buffer(), grass = [];
     const data = chunk.data;
     const topY = chunk.topY();
 
@@ -170,6 +112,12 @@ export class Mesher {
           if (!def) continue;
           const wx = baseX + x, wy = y, wz = baseZ + z;
 
+          if ((def.name === 'grass' || def.name === 'peat') && y < WORLD_HEIGHT - 1) {
+            const above = data[index + 256];
+            if ((!above || BLOCKS[above]?.render === 'cross') && chunk.sky[index + 256] > 9) {
+              grass.push(wx+.5, y+1, wz+.5, chunk.blight[index + 256]/15);
+            }
+          }
           if (def.name === 'oak_door') {
             this.buildDoor(cross, def, wx, wy, wz);
           } else if (def.render === 'cross' || def.render === 'torch') {
@@ -185,7 +133,7 @@ export class Mesher {
       }
     }
 
-    return { solid, fluid, cross };
+    return { solid, fluid, cross, grass };
   }
 
   buildCube(buf, def, wx, wy, wz, isFluid) {
@@ -215,6 +163,7 @@ export class Mesher {
 
       const base = buf.pos.length / 3;
       const [uAxis, vAxis] = face.uvAxes;
+      const surface = layer[texName] || 0;
       const baseLight = this.lightAt(nx, ny, nz);
 
       for (let c = 0; c < 4; c++) {
@@ -232,7 +181,8 @@ export class Mesher {
         const side2 = isOpaqueId[this.getBlockFast(x2, y2, z2)];
         const cornerBlock = isOpaqueId[this.getBlockFast(x3, y3, z3)];
         const ao = isFluid ? 1 : vertexAO(side1, side2, cornerBlock);
-        buf.shade.push(face.shade * ao);
+        buf.shade.push(ao);
+        buf.surface.push(surface, f, def.luminance);
         // 两个通道各占一字节，四点求和不会进位。
         const packed = baseLight +
           (side1 ? baseLight : this.lightAt(x1, y1, z1)) +
@@ -241,6 +191,26 @@ export class Mesher {
         buf.light.push((packed >> 8) / 60, (packed & 255) / 60);
       }
       buf.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+      // Small leafy tufts extend the silhouette without affecting collision or raycasts.
+      if (!nId && (surface === layer.leaves || surface === layer.pine_needles)) {
+        const hash = Math.imul(wx, 73471) ^ Math.imul(wz, 9127) ^ Math.imul(wy, 601) ^ (f * 7873);
+        const ox = ((hash & 31) - 15) * .012, oy = (((hash >> 5) & 31) - 15) * .012;
+        const push = .06 + ((hash >> 10) & 15)*.009;
+        const extra = base+4;
+        for (let c=0; c<4; c++) {
+          const corner = face.corners[c];
+          const du = (corner[uAxis]-.5)*.33 + ox, dv = (corner[vAxis]-.5)*.33 + oy;
+          for (let axis=0; axis<3; axis++) {
+            const offset = axis===uAxis ? du : axis===vAxis ? dv : face.dir[axis]*push;
+            buf.pos.push(buf.pos[(base+c)*3+axis]+offset);
+          }
+          buf.uv.push(corner[uAxis] ? u1 : u0, corner[vAxis] ? v1 : v0);
+          buf.light.push(buf.light[(base+c)*2],buf.light[(base+c)*2+1]);
+          buf.surface.push(surface, f+7, 0);
+          buf.shade.push(buf.shade[base+c]);
+        }
+        buf.idx.push(extra,extra+1,extra+2,extra+2,extra+1,extra+3);
+      }
     }
   }
 
@@ -263,6 +233,7 @@ export class Mesher {
         buf.uv.push(i % 2 ? u1 : u0, i > 1 ? v1 : v0);
         buf.shade.push(1);
         buf.light.push(sky, light);
+        buf.surface.push(0, 4, def.luminance);
       }
       buf.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
     }
@@ -273,8 +244,8 @@ export class Mesher {
     const [sky, blk] = this.cellLight(wx, wy, wz);
     const quads = def.render === 'torch'
       ? [ // 火把：细竖条两面
-        [[0.45, 0, 0.5], [0.45, 0, 0.5], [0.45, 0.7, 0.5], [0.55, 0.7, 0.5]],
-        [[0.5, 0, 0.45], [0.5, 0, 0.55], [0.5, 0.7, 0.45], [0.5, 0.7, 0.55]],
+        [[0.18, 0, 0.5], [0.82, 0, 0.5], [0.18, 0.82, 0.5], [0.82, 0.82, 0.5]],
+        [[0.5, 0, 0.18], [0.5, 0, 0.82], [0.5, 0.82, 0.18], [0.5, 0.82, 0.82]],
       ]
       : [ // 交叉植物
         [[0, 0, 0], [1, 0, 1], [0, 1, 0], [1, 1, 1]],
@@ -292,6 +263,7 @@ export class Mesher {
         buf.uv.push(...v.uv);
         buf.shade.push(1);
         buf.light.push(sky, blk);
+        buf.surface.push(layer[def.tex.side] || 0, 6, def.luminance);
       }
       buf.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
     }
@@ -311,6 +283,7 @@ export class Mesher {
       buf.uv.push(...v.uv);
       buf.shade.push(1);
       buf.light.push(sky, blk);
+      buf.surface.push(layer[def.tex.side] || 0, 6, def.luminance);
     }
     buf.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
   }
@@ -323,6 +296,7 @@ export function buffersToGeometry(buf) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
   g.setAttribute('shade', new THREE.Float32BufferAttribute(buf.shade, 1));
   g.setAttribute('light', new THREE.Float32BufferAttribute(buf.light, 2));
+  g.setAttribute('surface', new THREE.Uint8BufferAttribute(buf.surface, 3));
   g.setIndex(buf.idx);
   return g;
 }

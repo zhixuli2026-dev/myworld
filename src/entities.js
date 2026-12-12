@@ -1,5 +1,6 @@
 // 实体系统：掉落物 + 生物（僵尸/骷髅/苦力怕/猪/牛/羊/鸡）
 import * as THREE from 'three';
+import { SHADOW_LAYER } from './render/layers.js';
 import { getIconCanvas, getIconMaterial } from './textures.js';
 import { getDef, B } from './blocks.js';
 import { WILDLIFE, wildIntent, clearSight } from './fauna.js';
@@ -507,6 +508,7 @@ export class Mob {
 
     const built = this.def.build();
     this.group = built.group;
+    this.group.traverse(part => { if (part.isMesh) part.layers.enable(SHADOW_LAYER); });
     this.arms = built.arms;
     this.legs = built.legs;
     this.wool = built.wool || null;

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#222222" />
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" />
   <title>MyWorld — 体素沙盒</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -242,7 +243,7 @@
 
   <div id="title-screen">
     <h1>MyWorld</h1>
-    <div class="subtitle">高保真体素沙盒 · Three.js</div>
+    <div class="subtitle">建造　·　生存　·　远行</div>
     <div id="seed-display">种子：<span id="seed-value">-</span></div>
     <div id="world-setup">
       <label>存档 <select id="world-slot" disabled><option value="main">世界 1</option><option value="world-2">世界 2</option><option value="world-3">世界 3</option></select></label>
@@ -251,15 +252,31 @@
     </div>
     <button type="button" class="mc-btn" id="btn-play" disabled>进入新世界</button>
     <button type="button" class="mc-btn" id="btn-continue" style="display:none" disabled>继续选择的世界</button>
+    <button type="button" class="mc-btn" id="btn-lookout">光影预览</button>
     <div class="mc-btn" id="btn-copy-seed">复制种子</div>
     <div class="mc-btn" id="btn-daily">每日挑战</div>
     <button type="button" class="mc-btn" id="btn-daily-retry" hidden>同种子重试</button>
     <div class="mc-btn" id="btn-achievements-title">成就</div>
     <div class="mc-btn" id="btn-stats-title">统计</div>
     <div class="mc-btn" id="btn-settings-title">设置</div>
-    <div id="title-hint">WASD 移动 · 空格跳跃 / 爬梯 · 左键挖掘 · 右键交互 · E 背包 · M 地图 · 1-9 快捷栏</div>
+    <div id="title-hint">WASD 移动 · 空格跳跃 · 左键挖掘 · 右键交互<br>E 背包 · M 地图 · F1 隐藏界面 · F2 截图</div>
   </div>
 
+  <section id="lookout" aria-label="光影预览" hidden>
+    <div id="lookout-load">正在载入营地…</div>
+    <div id="lookout-controls">
+      <span>水边营地 · 拖动环视</span>
+      <select id="lookout-time" aria-label="预览时段">
+        <option value=".315">清晨</option>
+        <option value=".5">正午</option>
+        <option value=".68" selected>夕照</option>
+        <option value=".754">暮色</option>
+        <option value=".95">深夜</option>
+      </select>
+      <button id="lookout-reset" type="button">复位</button>
+      <button id="lookout-close" type="button">返回标题</button>
+    </div>
+  </section>
   <div id="death-screen">
     <h1>你死了！</h1>
     <div id="death-stats" style="margin-bottom:24px;text-align:center;line-height:1.8;font-size:16px;display:none"></div>
@@ -478,7 +495,20 @@
     <h3>设置</h3>
     <div style="display:flex;flex-direction:column;gap:12px">
       <div class="setting-row">
-        <label>渲染距离</label>
+        <label for="set-graphics">光影质量</label>
+        <select id="set-graphics">
+          <option value="auto">自动 · 桌面优先画质</option>
+          <option value="ultra">极致 · 动态倒影与软阴影</option>
+          <option value="balanced">均衡 · 动态阴影</option>
+          <option value="performance">流畅 · 基础光照</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label for="set-exposure">曝光 <span id="val-exposure">100%</span></label>
+        <input type="range" id="set-exposure" min="0.6" max="1.6" step="0.05" value="1">
+      </div>
+      <div class="setting-row">
+        <label for="set-render-distance">渲染距离</label>
         <select id="set-render-distance" style="font-size:14px">
           <option value="4">4 区块</option>
           <option value="6">6 区块</option>

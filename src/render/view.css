@@ -1,0 +1,90 @@
+/* The title background is captured from the playable renderer. */
+body #title-screen {
+  --rail: min(356px, 88vw);
+  background: linear-gradient(90deg, rgba(7,17,20,.91), rgba(8,17,20,.66) 28%, rgba(5,14,19,.09) 67%),
+              url('./camp.webp') 59% center / cover #163a42;
+  align-items: flex-start;
+  justify-content: safe center;
+  padding: 24px 0 24px 7vw;
+  text-shadow: 0 2px 10px #09141780;
+}
+body #title-screen h1 {
+  margin: 0; font: 850 clamp(44px,4.85vw,72px)/1.1 'Segoe UI', sans-serif;
+  color: #fffbed; letter-spacing: -2px; text-shadow: 0 3px 12px #101b1d77;
+}
+body #title-screen .subtitle { color: #f9dba1; font-size: 15px; margin: 8px 0 22px; transform: none; text-shadow: none; }
+body #seed-display { font: 13px/1.8 Consolas, monospace; color:#d4dcdc; margin:0; }
+body #world-setup {
+  width:var(--rail); margin-bottom:12px; gap:10px;
+  grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); font-size:14px;
+}
+body #world-rule-description { color: #dce5df; }
+body #world-setup select, #lookout-controls select {
+  color:#fff; background:#16252ae6; border:1px solid #abc0c37a; border-radius:6px;
+  padding:4px; font:inherit; cursor:pointer;
+}
+body #title-screen .mc-btn {
+  width: var(--rail); border:1px solid #cfede23b; border-radius:6px;
+  box-shadow:none; background:#14292ac7; color:#eff5f0; font:500 15px/1.5 'Microsoft YaHei',sans-serif;
+  margin:3px 0; padding:8px 12px; text-shadow:none;
+}
+body #title-screen :is(#btn-play,#btn-continue) {
+  background:#f9d38e; border-color:#f9d38e; color:#162525;
+  font-size:17px; font-weight:700; padding:11px 12px;
+}
+body #title-screen #btn-lookout { background:#235958d9; border-color:#8ed4c694; font-weight:600; }
+body #title-screen .mc-btn:hover { filter:brightness(1.21); border-color:#f9d38e; }
+body #title-hint { position:static; font-size:12px; line-height:1.8; margin-top:15px; width:var(--rail); color:#e2ebeb; }
+body :is(#settings-panel,#stats-panel,#achievements-panel) { z-index:120; }
+body #settings-panel {
+  background:#162a2cf7; border:1px solid #8babac8a; border-radius:10px;
+  box-shadow:0 16px 64px #061b2180; padding:18px 20px;
+  color:#fff; scrollbar-color:#678483 transparent; max-height:min(790px,90vh)!important;
+}
+body #settings-panel h3 { color:#ffe4a8; font-size:20px; font-weight:600; margin:0 0 15px; }
+body #settings-panel .setting-row { color:#f3f6f3; font-size:14px; }
+body #settings-panel .setting-row select { background:#0f1e21; border:1px solid #627577; padding:5px; color:#fff; border-radius:4px; }
+body #settings-panel input { accent-color:#f4c36f; max-width:48%; }
+body #settings-panel .mc-btn { padding:7px; background:#29484a; border:1px solid #476768; margin:0; box-shadow:none; text-shadow:none; border-radius:4px; font-size:15px; }
+body #settings-panel .mc-btn:hover { background:#3c6062; }
+body #settings-panel #btn-settings-close { background:#ffd593; color:#172729; }
+body #settings-panel .setting-row:last-child { position:sticky; bottom:-18px; padding-block:6px; background:#162a2c; }
+body:has(#settings-panel[style*="display: block"]) #title-screen,
+body:has(#stats-panel[style*="display: flex"]) #title-screen,
+body:has(#achievements-panel[style*="display: flex"]) #title-screen { pointer-events:none; filter:brightness(.6); }
+body #settings-panel select { font-family:inherit; max-width:65%; }
+body #settings-panel select:focus-visible { outline:2px solid #f4c36f; }
+body #hotbar { border:1px solid #f1f5fa66; background:#0e191c99; box-shadow:0 3px 15px #0003; border-radius:6px; }
+body #hotbar .slot { border-color:transparent; background:none; }
+body #hotbar .slot.selected { border-color:#ffe3a1; box-shadow:inset 0 0 2px #ffe3a1; background:#ffde8c2b; border-radius:5px; }
+body #crosshair { width:16px; height:16px; }
+body #crosshair::before { margin-left:-1px; }
+body #crosshair::after { margin-top:-1px; }
+body:is(.viewing,.hide-hud) :is(#crosshair,#hud,#debug,#expedition-hud,#expedition-toggle,#interaction-hint,#objective-strip,#toast,#fishing-status,#journey-status,#ecology-status,#daily-status,#recovery-status,#realm-trial-status) { visibility:hidden; }
+#lookout:not([hidden]) {
+  position:fixed; inset:0; z-index:140; cursor:grab; touch-action:none;
+  display:flex; align-items:flex-end; justify-content:center; padding:20px;
+}
+#lookout:active { cursor:grabbing; }
+#lookout-controls, #lookout-load {
+  color:white; padding:8px 12px; background:#101e24d9; border:1px solid #d9ffff47;
+  border-radius:9px; cursor:default; font-size:14px; user-select:none;
+}
+#lookout-load { position:absolute; top:20px; pointer-events:none; }
+#lookout-controls { display:flex; align-items:center; gap:10px; }
+#lookout-controls button, #lookout-controls select { padding:7px 10px; border-radius:5px; font:inherit; cursor:pointer; }
+#lookout-controls button { background:#25494b; color:#fff; border:0; }
+#lookout-controls #lookout-close { color:#162525; background:#f9d38e; }
+@media (max-width:700px) {
+  body #title-screen { align-items:center; padding:20px 0; background-position:70% center; }
+  body #title-screen .mc-btn { background-color:#14292aef; }
+  body #world-setup, body #seed-display, body #title-hint { text-shadow:0 1px 3px #000,0 0 5px #000; }
+  #lookout-controls span { display:none; }
+}
+@media (max-height:760px) {
+  body #title-screen { padding-block:12px; }
+  body #title-screen h1 { font-size:46px; }
+  body #title-screen .subtitle { margin:3px 0 8px; }
+  body #title-screen .mc-btn { margin:2px 0; padding-block:6px; }
+  body #title-hint { margin-top:6px; }
+}

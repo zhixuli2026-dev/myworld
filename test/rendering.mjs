@@ -1,0 +1,109 @@
+// Run after npm run build. TEST_VIEWPORT=3440x1440 selects an ultrawide benchmark.
+import assert from 'node:assert/strict';
+import { preview } from 'vite';
+import { launchBrowser, collectPageErrors } from './e2e-helper.mjs';
+
+const server=await preview({preview:{host:'127.0.0.1',port:0},logLevel:'silent'});
+const {browser,page}=await launchBrowser();
+try {
+  const errors=collectPageErrors(page);
+  const warnings=[];
+  page.on('console',message=>{
+    if(/WebGL.*(ERROR|INVALID|Warning)|Shader Error|gradient instruction/i.test(message.text())) warnings.push(message.text());
+  });
+  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/?seed=22',{waitUntil:'networkidle'});
+  const before=await page.evaluate(()=>JSON.stringify(localStorage));
+  await page.locator('#btn-lookout').click();
+  await page.waitForFunction(()=>window.__game.graphics.sea.material?.uniforms.detailed.value &&
+    window.__game.graphics.sky.material.uniforms.skyReady.value && document.getElementById('lookout-load').hidden);
+  await page.waitForTimeout(2500);
+  const measure=async()=>page.evaluate(async()=>{
+    const game=window.__game;
+    const {renderer,graphics}=game;
+    const gl=renderer.getContext();
+    const sample=()=>new Promise(requestAnimationFrame);
+    const dts=[], fences=[];
+    // Measure completion, not just rAF dispatch. Poll previous frames without
+    // forcing gl.finish() or introducing a CPU stall each frame.
+    const drain=()=>{
+      while(fences.length){
+        const status=gl.clientWaitSync(fences[0],0,0);
+        if(status===gl.TIMEOUT_EXPIRED) break;
+        if(status===gl.WAIT_FAILED) throw Error('GPU fence failed');
+        gl.deleteSync(fences.shift());
+      }
+    };
+    let t0=await sample(),prev=t0;
+    while (prev-t0<2800) {
+      const now=await sample();
+      fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0));
+      gl.flush();
+      drain();
+      dts.push(now-prev);
+      prev=now;
+    }
+    let end=prev;
+    while(fences.length && end-prev<5000){end=await sample();drain();}
+    if(fences.length) throw Error('GPU queue did not drain');
+    const mean=1000*dts.length/(end-t0);
+    dts.sort((a,b)=>a-b);
+    const pixels=new Uint8Array(4*36*20);
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(renderer.domElement,0,0,36,20);
+    pixels.set(ctx.getImageData(0,0,36,20).data);
+    const luminances=[];
+    for(let i=0;i<pixels.length;i+=4) luminances.push(.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2]);
+    const luminance=luminances.reduce((sum,v)=>sum+v,0)/luminances.length;
+    return {
+      size:[gl.drawingBufferWidth,gl.drawingBufferHeight],preset:graphics.preset,
+      fps:+mean.toFixed(1),p95ms:+dts[Math.floor(dts.length*.95)].toFixed(1),frames:dts.length,
+      brightness:Math.round(luminance),contrast:Math.round(Math.max(...luminances)-Math.min(...luminances)),
+      shadow:graphics.depth.width,mirror:graphics.mirror.width,
+      textures:renderer.info.memory.textures,glError:gl.getError(),
+    };
+  });
+  const sunset=await measure();
+  console.log('Sunset',sunset);
+  assert.equal(sunset.glError,0);
+  assert.ok(sunset.contrast>40 && sunset.brightness>12);
+  await page.selectOption('#lookout-time','.95');
+  await page.waitForTimeout(220);
+  const night=await measure();
+  console.log('Night',night);
+  assert.ok(night.brightness < sunset.brightness && night.contrast>32);
+  assert.equal(night.glError,0);
+  assert.equal(night.shadow,1);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),before);
+  assert.equal(await page.evaluate(()=>window.__game.running),false);
+  await page.locator('#btn-play').click();
+  await page.waitForFunction(()=>window.__game.running);
+  await page.waitForTimeout(1250);
+  await page.keyboard.press('F1');
+  assert.equal(await page.locator('#hud').isVisible(),false);
+  await page.keyboard.press('F1');
+  assert.equal(await page.locator('#hud').isVisible(),true);
+  await page.evaluate(()=>window.__game.ui.openSettings());
+  const usage=[];
+  for(const preset of ['performance','balanced','ultra','performance','balanced','ultra']){
+    await page.selectOption('#set-graphics',preset);
+    const state=await page.evaluate(()=>{
+      const {graphics:g,renderer}=window.__game;
+      return [g.preset,g.depth.width,g.mirror.width,renderer.info.memory.textures,renderer.getContext().getError()];
+    });
+    assert.equal(state[0],preset);
+    assert.equal(state[1],{performance:1,balanced:1024,ultra:2048}[preset]);
+    if (preset!=='ultra') assert.equal(state[2],1);
+    assert.equal(state[4],0);
+    usage.push(state[3]);
+  }
+  assert.ok(usage.at(-1)<=usage[2]+1, 'Repeated quality changes must not leak render targets');
+  await page.locator('#set-exposure').fill('1.2');
+  assert.equal(await page.locator('#val-exposure').innerText(),'120%');
+  assert.deepEqual(errors.get(),[]);
+  assert.deepEqual(warnings,[]);
+  console.log('✅ 光影预览日夜、退出预览、隐藏界面、三档画质、纹理数量和曝光通过');
+} finally {
+  await browser.close();
+  await server.close();
+}

@@ -54,6 +54,25 @@ export class Player {
     this.pos.set(x, y, z);
   }
 
+  // Choose an unobstructed view once, without moving the spawn point.
+  faceOpenGround() {
+    let best = -Infinity;
+    for (let k = 0; k < 16; k++) {
+      const yaw = k * Math.PI/8;
+      let score = 0;
+      for (const a of [yaw - .47, yaw, yaw + .47]) {
+        for (let d = 1; d <= 14; d++) {
+          const x = Math.floor(this.pos.x - Math.sin(a)*d);
+          const z = Math.floor(this.pos.z - Math.cos(a)*d);
+          if (this.world.isSolid(x, Math.floor(this.pos.y + 1), z)) break;
+          score += (a === yaw ? 2 : 1) * (d < 4 ? 3 : 1);
+        }
+      }
+      if (score > best) { this.yaw = yaw; best = score; }
+    }
+    this.pitch = -.1;
+  }
+
   respawn() {
     this.pos.copy(this.spawn);
     this.vel.set(0, 0, 0);

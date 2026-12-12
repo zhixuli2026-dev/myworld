@@ -12,17 +12,6 @@ export class DayNight {
     this.ambient = new THREE.AmbientLight(0xffffff, 0.6);
     scene.add(this.sun, this.ambient);
 
-    // 太阳和月亮（简单球体，跟随玩家高空）
-    this.sunMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(6, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffee88, fog: false })
-    );
-    this.moonMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(4.5, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xdde4f0, fog: false })
-    );
-    scene.add(this.sunMesh, this.moonMesh);
-
     this.skyDay = new THREE.Color(0x87ceeb);
     this.skyNight = new THREE.Color(0x0a0a1a);
     this.skyDusk = new THREE.Color(0xff8844);
@@ -64,22 +53,6 @@ export class DayNight {
     this.scene.background = this.skyColor;
     this.fog.color.copy(this.skyColor);
     this.world.setSkyLight(0.12 + light * 0.88, this.skyColor);
-
-    // 太阳/月亮位置
-    const r = 120;
-    this.sunMesh.position.set(
-      playerPos.x + Math.cos(angle) * r,
-      Math.sin(angle) * r,
-      playerPos.z
-    );
-    this.moonMesh.position.set(
-      playerPos.x - Math.cos(angle) * r,
-      -Math.sin(angle) * r,
-      playerPos.z
-    );
-    this.sun.position.set(Math.cos(angle), Math.sin(angle), 0.3).normalize();
-    this.sun.intensity = 0.3 + light * 0.8;
-    this.ambient.intensity = 0.25 + light * 0.5;
 
     // 雾随时间调整
     this.fog.near = 50 + light * 20;

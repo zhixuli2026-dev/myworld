@@ -7,6 +7,9 @@ import { raycast, initRaycast } from './raycast.js';
 import { Inventory, ItemStack } from './inventory.js';
 import { UI, formatTime } from './ui.js';
 import { AudioSys } from './audio.js';
+import { bindLookout } from './render/lookout.js';
+import './render/view.css';
+import { WorldRenderer } from './render/renderer.js';
 import { DAY_LENGTH, DayNight } from './daynight.js';
 import { ItemDrop, Mob, Arrow, Fireball, DragonBreath, MOB_DEFS } from './entities.js';
 import { Redstone } from './redstone.js';
@@ -78,26 +81,27 @@ function parseSeed(value) {
 class Game {
   constructor() {
     initRaycast(BLOCKS);
-    this.renderer = new THREE.WebGLRenderer({ antialias: false });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     $('app').appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 500);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 1600);
 
     addEventListener('resize', () => {
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(innerWidth, innerHeight);
       this.touch?.onResize();
-      if (this.running && (this.paused || this.controlsPaused)) this.renderer.render(this.scene, this.camera);
+      if (this.running && (this.paused || this.controlsPaused)) this.graphics.render();
     });
 
     this.audio = new AudioSys();
     this.settings = new Settings(this);
     this.settings.load();
     this.touch = new TouchInput(this);
+    this.graphics = new WorldRenderer(this);
     this.settings.apply(this);
     this.debugOn = this.settings.get('showDebug');
 
@@ -155,6 +159,7 @@ class Game {
     this.stats = new Stats();
     this.setupInput();
     this.setupTitle();
+    bindLookout(this);
     window.__game = this; // 供调试/自动化测试
     window.__BLOCKS = BLOCKS;
     window.__ItemStack = ItemStack;
@@ -379,6 +384,7 @@ class Game {
         const { x, z } = world.gen.spawnNear(8, 8);
         world.preload(x, z, null, 1);
         this.player.setSpawn(x + 0.5, world.surfaceY(x, z) + 1, z + 0.5);
+        this.player.faceOpenGround();
       }
     }
 
@@ -450,7 +456,7 @@ class Game {
     } else {
       this.resumeControls();
     }
-    this.clock = new THREE.Clock();
+    this.lastFrameTime = performance.now();
     this.loop();
   }
 
@@ -532,6 +538,12 @@ class Game {
       }
       if (!inPanel && !this.controlsPaused) this.player.keys[e.code] = true;
       if (e.repeat) return;
+      if (!inPanel && (e.code === 'F1' || e.code === 'F2')) {
+        e.preventDefault();
+        if (e.code === 'F1') document.body.classList.toggle('hide-hud');
+        else this.screenshotToClipboard();
+        return;
+      }
       if (e.code === 'F3') {
         e.preventDefault();
         this.debugOn = !this.debugOn;
@@ -694,11 +706,8 @@ class Game {
       return false;
     }
     return new Promise((resolve) => {
-      const prevPixelRatio = this.renderer.getPixelRatio();
-      this.renderer.setPixelRatio(1);
-      this.renderer.render(this.scene, this.camera);
+      this.graphics.render();
       canvas.toBlob(async (blob) => {
-        this.renderer.setPixelRatio(prevPixelRatio);
         if (!blob) {
           this.ui?.toast('截图失败');
           resolve(false);
@@ -1781,8 +1790,10 @@ class Game {
   loop() {
     if (!this.running) return;
     requestAnimationFrame(() => this.loop());
-    const dt = Math.min(0.05, this.clock.getDelta());
     const frameStart = performance.now();
+    const elapsed = (frameStart - this.lastFrameTime) / 1000;
+    this.lastFrameTime = frameStart;
+    const dt = Math.min(0.05, elapsed);
 
     // 暂停时保留当前画面，只推进已打开的工作站。
     if (this.paused || (this.controlsPaused && !this.touch.active)) {
@@ -1843,8 +1854,6 @@ class Game {
       this.scene.fog.near = 25;
       this.scene.fog.far = 90;
       this.world.setSkyLight(0.45, fogCol);
-      this.daynight.sunMesh.visible = false;
-      this.daynight.moonMesh.visible = false;
       this.daynight.sun.intensity = 0.3;
       this.daynight.ambient.intensity = 0.5;
       this.daynight.ambient.color.setHex(0xff9988);
@@ -1855,14 +1864,10 @@ class Game {
       this.scene.fog.near = 20;
       this.scene.fog.far = 120;
       this.world.setSkyLight(0.5, fogCol);
-      this.daynight.sunMesh.visible = false;
-      this.daynight.moonMesh.visible = false;
       this.daynight.sun.intensity = 0;
       this.daynight.ambient.intensity = 0.55;
       this.daynight.ambient.color.setHex(0xaa99cc);
     } else {
-      this.daynight.sunMesh.visible = true;
-      this.daynight.moonMesh.visible = true;
       this.daynight.ambient.color.setHex(0xffffff);
       this.daynight.update(dt, this.player.pos);
       if (this.world.gen.localDecorations) {
@@ -1881,9 +1886,10 @@ class Game {
       Math.floor(this.camera.position.z)
     );
     const camFluid = camBlock !== 0 && BLOCKS[camBlock]?.isFluid;
+    this.cameraFluid = camFluid;
     if (camFluid) {
       this.frontierSky?.hide();
-      this._waterFog = this._waterFog || new THREE.Color(0x1a3f9e);
+      this._waterFog = this._waterFog || new THREE.Color(0x126271);
       this._lavaFog = this._lavaFog || new THREE.Color(0x8a2a08);
       const fogCol = camBlock === B.lava ? this._lavaFog : this._waterFog;
       const dayLight = isNether ? 0.45 : this.daynight.lightLevel;
@@ -1896,8 +1902,6 @@ class Game {
       const baseSkyB = isNether ? 0.45 : 0.12 + this.daynight.lightLevel * 0.88;
       this.world.setSkyLight(Math.max(baseSkyB, camBlock === B.lava ? 0.5 : 0.28), fogCol);
       // 太阳/月亮不透过水面显示
-      this.daynight.sunMesh.visible = false;
-      this.daynight.moonMesh.visible = false;
     } else {
       if (isNether || isEnd) this.frontierSky?.hide();
       else this.frontierSky?.update(dt, this.world, this.player.pos, this.daynight.lightLevel, this.daynight.time);
@@ -1943,7 +1947,7 @@ class Game {
     this.currentTarget = this.getTarget();
     this.updateInteractionHint(this.currentTarget);
     if (this.currentTarget && BLOCKS[this.currentTarget.id]?.hardness !== Infinity) {
-      this.highlight.visible = true;
+      this.highlight.visible = !document.body.classList.contains('hide-hud');
       this.highlight.position.set(this.currentTarget.x + 0.5, this.currentTarget.y + 0.5, this.currentTarget.z + 0.5);
     } else this.highlight.visible = false;
 
@@ -2147,12 +2151,12 @@ class Game {
         `时间: ${(this.daynight.time % 1).toFixed(2)} ${this.daynight.isDay ? '(白天)' : '(夜晚)'}\n` +
         `生物: ${this.mobs.length} 掉落物: ${this.drops.length}\n` +
         `帧: ${fs.total.toFixed(1)} ms  世界: ${fs.world.toFixed(1)} ms  实体: ${fs.entities.toFixed(1)} ms  渲染: ${fs.render.toFixed(1)} ms\n` +
-        `FPS: ${(1 / Math.max(dt, 0.001)).toFixed(0)}`
+        `FPS: ${(1 / Math.max(elapsed, 0.001)).toFixed(0)} · ${this.graphics.preset} · ${this.renderer.domElement.width}×${this.renderer.domElement.height}`
       );
     }
 
     const renderStart = performance.now();
-    this.renderer.render(this.scene, this.camera);
+    this.graphics.render(dt);
     this.frameStats.render = performance.now() - renderStart;
     this.frameStats.total = performance.now() - frameStart;
   }
