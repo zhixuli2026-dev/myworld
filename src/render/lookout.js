@@ -2,6 +2,7 @@ import { FrontierSky } from '../world/frontier-sky.js';
 import { DayNight } from '../daynight.js';
 import { DimensionManager } from '../dimension.js';
 import { FRONTIER_VERSION } from '../world/frontier.js';
+import { env } from './environment.js';
 
 const $ = id => document.getElementById(id);
 
@@ -12,8 +13,10 @@ const places = {
   meadow: ['花原山谷',42,0,80.62,0,.12,-.18],
   forest: ['林间山脊',1729,-77,92.62,-77,.31,-.22],
   shoreline: ['沙砾海岸',1729,88,68.62,88,.47,-.18],
+  seabed: ['浅海水下',1729,0,61.62,-11,1.08,-.15],
   dunes: ['流沙丘',42,88,77.62,165,.27,-.18],
   winter: ['雪松林',42,22,93.62,-22,.08,-.27,'overworld','snow'],
+  alpine: ['霜脊高地',42,-22,107.62,-55,-.55,-.18],
   rain: ['雨中湿地',1729,-44,67.62,-88,-.17,-.07,'overworld','rain'],
   cave: ['火把石窟',42,-11.5,45.62,11.5,1.57,-.16],
   nether: ['下界熔岩海',42,-55,36.62,-35,.14,-.11,'nether'],
@@ -35,9 +38,21 @@ export function bindLookout(game) {
     world.update(camera.position.x,camera.position.z);
     daynight.time=+time.value;
     daynight.update(0);
-    if (world.name==='overworld') {
+    if (view.cameraFluid) {
+      scene.fog.color.setHex(0x126271);
+      scene.background=scene.fog.color;
+      scene.fog.near=.3;
+      scene.fog.far=18+14*daynight.lightLevel;
+      world.setFog(scene.fog.near,scene.fog.far,scene.fog.color);
+      world.setSkyLight(Math.max(.28,.12+daynight.lightLevel*.88),scene.fog.color);
+    } else if (world.name==='overworld') {
       scene.fog.near=world.renderDistance*9.6;
       scene.fog.far=world.renderDistance*17.92;
+      if(sky) {
+        const snow=sky.kind==='snow';
+        scene.fog.near=Math.min(scene.fog.near,snow?13:21);
+        scene.fog.far=Math.min(scene.fog.far,snow?45:60);
+      }
     } else {
       const end=world.name==='end';
       scene.fog.color.setHex(end ? 0x0a0818 : 0x330a08);
@@ -77,6 +92,7 @@ export function bindLookout(game) {
     scene.background=null;
     scene.fog=null;
     graphics.sea.material=null;
+    env.storm.value=env.wetness.value=0;
     camera.position.set(0,0,0);
     camera.rotation.set(0,0,0);
     pointer=view=null;
@@ -96,7 +112,7 @@ export function bindLookout(game) {
     const world=new DimensionManager(scene,seed,FRONTIER_VERSION).getOrCreate(realm);
     world.renderDistance=Math.min(8,settings.get('renderDistance'));
     time.disabled=realm!=='overworld' || select.value==='cave';
-    view={world,daynight:new DayNight(scene,world),scene,camera,settings};
+    view={world,daynight:new DayNight(scene,world),scene,camera,settings,cameraFluid:select.value==='seabed'};
     if(select.value==='cave') view.inventory={selectedStack:{key:'torch'}};
     if(weather){
       const sky=view.frontierSky=new FrontierSky(scene,seed);

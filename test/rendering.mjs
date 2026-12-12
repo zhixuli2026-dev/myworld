@@ -91,16 +91,21 @@ try {
   assert.deepEqual(missing,[],'Texture array contains empty layers');
   await page.selectOption('#lookout-time','.5');
   const options=await page.locator('#lookout-place option').evaluateAll(nodes=>nodes.map(o=>o.value));
-  assert.ok(options.length>=10);
+  assert.ok(options.includes('seabed') && options.includes('alpine') && options.length>=12);
   for(const id of [...options.slice(1),'camp']){
     await page.selectOption('#lookout-place',id);
     await page.locator('#lookout-load').waitFor({state:'hidden'});
     const state=await page.evaluate(()=> {
       const {graphics:g,renderer:r}=window.__game;
-      return [g.sea.material.uniforms.realm.value,r.getContext().getError(),r.info.memory.textures];
+      const grass=g.game.scene.children.filter(m=>m.visible && m.geometry?.attributes.root &&
+        m.geometry.attributes.position.count>168);
+      return [g.sea.material.uniforms.realm.value,r.getContext().getError(),r.info.memory.textures,
+        g.motes.visible,grass.some(m=>m.geometry.drawRange.count>168)];
     });
     assert.equal(state[0],id==='nether'?1:id==='end'?2:0);
     assert.equal(state[1],0);
+    assert.equal(state[3],sunset.preset==='cinematic' && (state[0]!==0 || id==='seabed'),'Atmosphere must follow dimension changes');
+    if(id==='meadow' && sunset.preset==='cinematic')assert.ok(state[4],'Nearby grass must include tall blades');
     if(id==='camp')assert.ok(state[2]<=sunset.textures+2);
   }
   await page.keyboard.press('Escape');
@@ -109,6 +114,27 @@ try {
   await page.locator('#btn-play').click();
   await page.waitForFunction(()=>window.__game.running);
   await page.waitForTimeout(1250);
+  if(sunset.preset==='cinematic'){
+    const state=await page.evaluate(()=>{
+      const game=window.__game;
+      const {graphics:g,scene,renderer}=game;
+      const original=scene.fog.color.clone();
+      const dry=game.cameraFluid;
+      try {
+        scene.fog.color.setHex(0x126271);
+        game.cameraFluid=true;
+        g.render(0);
+        const submerged=[g.motes.visible,g.sky.visible,g.mirror.width];
+        game.cameraFluid=false;
+        g.render(0);
+        return [...submerged,g.motes.visible,renderer.getContext().getError()];
+      } finally {
+        scene.fog.color.copy(original);
+        game.cameraFluid=dry;
+      }
+    });
+    assert.deepEqual(state,[true,true,1,false,0],'Underwater haze and suspended particles must stop on surfacing');
+  }
   await page.keyboard.press('F1');
   assert.equal(await page.locator('#hud').isVisible(),false);
   await page.keyboard.press('F1');
@@ -135,7 +161,7 @@ try {
   assert.equal(await page.locator('#val-exposure').innerText(),'120%');
   assert.deepEqual(errors.get(),[]);
   assert.deepEqual(warnings,[]);
-  console.log('✅ 多场景预览、日夜、材质完整性、退出预览、隐藏界面、画质切换、纹理数量和曝光通过');
+  console.log('✅ 多场景预览、日夜、材质完整性、水下切换、跨维度粒子、草叶层次、退出预览、隐藏界面、画质切换、纹理数量和曝光通过');
 } finally {
   await browser.close();
   await server.close();

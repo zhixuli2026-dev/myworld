@@ -25,12 +25,12 @@ const tint = /* glsl */ `
   vec3 haze(vec3 lit,vec3 eye){
     float d=length(eye);
     vec3 dir=eye/d;
-    vec3 air=mix(airColor(dir),skyLight*vec3(.31,.54,.85),.88);
-    float amount=1.-exp(-d*.00152);
+    vec3 air=mix(airColor(dir),skyLight*vec3(.31,.54,.85),.93);
+    float amount=1.-exp(-d*.00139);
     float amber=pow(max(dot(dir,sunDir),0.),16.);
-    air+=vec3(.17,.096,.052)*dusk*amber;
+    air+=vec3(.092,.065,.036)*dusk*amber;
     lit=mix(lit,air,clamp(.055+.85*amount+.32*storm,0.,1.));
-    float mist=storm*smoothstep(65.,570.,d);
+    float mist=smoothstep(.20,.76,storm)*smoothstep(40.,139.,d);
     return mix(lit,airColor(dir),max(smoothstep(720.,1010.,d),mist));
   }
 `;
@@ -106,8 +106,10 @@ const treeF = /* glsl */ `
     vec3 tintColor=zone<.0 ? vec3(.14,.175,.17) : vec3(.14,.245,.094);
     float light=clamp(.18+mask*.87,.20,1.);
     vec3 c=mix(tintColor*light,spruce*spruce,.25)*(.35+.65*f);
-    float warm=max(0.,.44*sunDir.y+.28*light);
-    vec3 lit=c*(skyLight*.76+sunColor*warm)*(.37+.49*light);
+    float line=smoothstep(.33,.95,f);
+    float warm=max(0.,.45*sunDir.y+.31*light)*(.56+.64*line);
+    vec3 lit=c*(skyLight*.83+sunColor*warm)*(.44+.54*light);
+    lit+=sunColor*vec3(.047,.064,.023)*line*line*light;
     gl_FragColor=vec4(haze(lit,eye),1.);
   }
 `;
@@ -182,7 +184,7 @@ export class Horizon {
         const a=heights[k+1], b=heights[k+LENGTH], c=heights[k+LENGTH+1];
         const y=u+v<1?h+(a-h)*u+(b-h)*v:c+(a-c)*(1.-v)+(b-c)*(1.-u);
         if(y<63.8 || y>127.)continue;
-        const t=3.6+((seed>>>16)&255)*.016;
+        const t=3.7+((seed>>>16)&255)*.022;
         this.roots.setXYZW(count++,bx+STEP*u,y,bz+STEP*v,t*(zones[k]===1?-1:1));
       }
     }

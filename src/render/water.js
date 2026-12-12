@@ -11,6 +11,7 @@ export const waterInputs = {
   hasMirror: { value: false },
   clipping: { value: new THREE.Vector2() },
   viewport: { value: new THREE.Vector2() },
+  inverseFocal: { value: new THREE.Vector2() },
 };
 
 // The extension is slightly below the true water plane and only drawn outside
@@ -30,7 +31,9 @@ export function openWater() {
 export const waterFragment = /* glsl */ `
   ${atmosphere}
   ${shadowCode}
-  uniform vec2 clipping, viewport;
+  uniform vec2 clipping, viewport, inverseFocal;
+  uniform highp sampler2DArray albedo;
+  uniform bool detailed;
   uniform vec3 fogColor;
   uniform float fogNear, fogFar, seaStart;
   uniform sampler2D opaque, mirror;
@@ -55,22 +58,32 @@ export const waterFragment = /* glsl */ `
     slope+=vec2(.005,-.009)*sin(dot(q,vec2(3.,-8.2))-seconds*2.15+a.x);
     return 1.32*slope*wind*(1.-.59*smoothstep(22.,96.,d))*(1.+wetness*.81);
   }
-  // Distance between neighbouring moving Voronoi sites creates thin, joined
-  // light curves. Distort the field separately from surface refraction.
-  float caustics(vec2 p) {
-    float t=seconds*.47;
-    vec2 wave=textureLod(noiseMap,(p*1.32+vec2(t,-t))/256.,0.).ba;
-    p=p*2.28+wave*.68+.235*sin(p.yx*3.85+t);
-    vec2 cell=floor(p), f=fract(p), nearest=vec2(5.);
-    for(int j=-1;j<=1;++j) for(int i=-1;i<=1;++i) {
-      vec2 off=vec2(float(i),float(j));
-      vec2 a=textureLod(noiseMap,(cell+off+.5)/256.,0.).ba;
-      vec2 d=off+.5+.37*sin(a*6.283+t)-f;
-      float r=dot(d,d);
-      nearest=vec2(min(nearest.x,r),min(nearest.y,max(nearest.x,r)));
+  vec3 magma(vec3 world) {
+    float time=seconds*.082;
+    vec2 p=world.xz+world.y*vec2(.59,.74);
+    vec2 flow=textureLod(noiseMap,(p*.81+vec2(-time,time))/256.,0.).ba-.5;
+    vec2 q=p+flow*.44;
+    vec3 point=vec3(q,time);
+    float warp=volume(point*1.34);
+    float ridge=volume(point*.76+warp*.56);
+    float detail=volume(point*3.43+ridge)+.52*volume(point*9.+warp);
+    float grit=noise(q*23.+flow*1.3+time);
+    float field=ridge+(detail-.71)*.173+(grit-.5)*.058;
+    float width=.058+.201*pow(max(.0,warp),3.);
+    float crust=abs(field-.51);
+    float heat=1.-smoothstep(.0,width,crust);
+    float hairline=abs(detail-.93+grit*.074);
+    float thread=(1.-smoothstep(.0,.047,hairline))*(1.-smoothstep(.04,.21,crust));
+    vec3 rock=vec3(.036,.016,.014)*(.73+grit);
+    if(detailed && quality>0) {
+      vec3 ash=texture(albedo,vec3(q*.54,float(T_NETHERRACK-1))).rgb;
+      rock+=ash*vec3(.34,.45,.48);
     }
-    float line=nearest.y-nearest.x;
-    return (.155*exp(-line*8.)+.91*exp(-line*44.))*(.25+1.59*wave.y);
+    vec3 molten=vec3(3.65,.29,.016)*heat+vec3(2.7,1.94,.18)*pow(heat,4.);
+    molten*=.54+.64*detail;
+    molten+=vec3(1.31,.12,.008)*thread+vec3(.66,.046,.006)*exp(-crust*10.);
+    float shimmer=.86+.14*sin(time*12.+q.x*2.+q.y);
+    return mix(rock,rock*.24,heat)+molten*shimmer*(.66+.51*grit);
   }
   void main() {
     vec2 uv=gl_FragCoord.xy/viewport;
@@ -82,12 +95,7 @@ export const waterFragment = /* glsl */ `
     if(vLight.y<0. && length(ray.xz)<seaStart) discard;
     ray/=max(.0001,dist);
     if(materialId==T_LAVA) {
-      vec3 p=vWorld*.84+vec3(0.,seconds*.16,seconds*.09);
-      float a=volume(p+volume(p*2.1))*0.62+.28*volume(p*3.25)+.10*volume(p*10.);
-      vec3 lava=mix(vec3(.048,.009,.005),vec3(1.7,.162,.012),smoothstep(.35,.76,a));
-      float seam=abs(a-.53);
-      lava+=vec3(5.,1.85,.11)*(1.-smoothstep(.004,.045,seam));
-      lava+=vec3(.62,.031,.0)*(1.-smoothstep(.01,.078,seam));
+      vec3 lava=magma(vWorld);
       gl_FragColor=vec4(aerial(lava,ray,dist,fogNear,fogFar,fogColor,0.),1.);
       return;
     }
@@ -108,7 +116,8 @@ export const waterFragment = /* glsl */ `
     vec3 R=reflect(ray,N);
     float openSky=smoothstep(.08,.8,vLight.x);
     float direct=visibility(vWorld,vec3(0.,1.,0.))*openSky;
-    vec2 offset=wave*vec2(.045,.085)*smoothstep(0.,1.,thickness);
+    vec3 tilt=mat3(viewMatrix)*vec3(wave.x,0.,wave.y);
+    vec2 offset=vec2(tilt.x,tilt.z)*vec2(-.051,.095)*smoothstep(0.,1.,thickness);
     vec2 refractUV=clamp(uv+offset,vec2(.001),vec2(.999));
     float depth=distanceAt(refractUV)-eyeDepth;
     if(depth<0.) {refractUV=uv; depth=thickness;}
@@ -118,18 +127,19 @@ export const waterFragment = /* glsl */ `
     vec3 absorption=exp(-path*vec3(.315,.103,.109));
     vec3 deep=vec3(.006,.138,.159)*(skyLight*.78+sunColor*.040*(.69+.31*direct))*openSky;
     deep+=vec3(.062,.12,.11)*max(0.,vLight.y);
-    vec2 bed=vWorld.xz+ray.xz*min(path*.68,2.)+wave*min(1.25,.17*path);
     float energy=sunFade*openSky*(.25+.75*direct);
     vec3 transmitted=floorColor*absorption+deep*(1.-absorption);
-    if(quality>=2 && dist<24. && path<15. && energy>.01 && !submerged) {
-      float pattern=caustics(bed)*(1.-smoothstep(8.,14.,dist));
-      pattern*=smoothstep(.25,.55,facing)*(.32+.76*noise(bed*.78));
-      vec3 ochre=vec3(1.0,.86,.42)*(vec3(.65)+floorColor*.78);
-      transmitted+=ochre*pattern*energy*vec3(1.65,1.85,1.23)*exp(-path*.19)*smoothstep(0.,.5,path);
+    if(quality>=2 && dist<20. && path<15. && energy>.01 && !submerged) {
+      vec3 viewRay=vec3((refractUV*2.-1.)*inverseFocal,-1.);
+      vec3 bed=cameraPosition+(viewRay*mat3(viewMatrix))*(eyeDepth+depth);
+      float pattern=caustics(bed)*(1.-smoothstep(10.,20.,dist));
+      pattern*=smoothstep(.18,.48,facing);
+      vec3 filtered=mix(vec3(.42,1.,.86),vec3(1.,.83,.39),dusk);
+      transmitted+=filtered*(.31+floorColor*3.1)*pattern*energy*exp(-path*.157)*smoothstep(0.,.4,path);
     }
     vec3 reflection=airColor(R);
     if(hasMirror && vNormal.y>.9 && abs(vWorld.y-seaHeight)<.025) {
-      vec2 reflectedUV=.5+(vec2(uv.x,1.-uv.y)-.5)*.93+wave*vec2(.104,.275);
+      vec2 reflectedUV=.5+(vec2(uv.x,1.-uv.y)-.5)*.93+vec2(tilt.x,-tilt.z)*vec2(.114,.308);
       vec2 edge=min(reflectedUV,1.-reflectedUV);
       float fade=smoothstep(0.,.025,min(edge.x,edge.y));
       reflection=mix(reflection,texture2D(mirror,reflectedUV).rgb,fade);
@@ -138,8 +148,15 @@ export const waterFragment = /* glsl */ `
     vec3 result=mix(transmitted,reflection,clamp(.055+fresnel*.86,0.,1.));
     float highlight=clamp(dot(R,sunDir),0.,1.);
     float sparkle=pow(highlight,mix(6400.,1500.,smoothstep(12.,150.,dist)));
-    result+=direct*sunColor*(sparkle*12.5+.112*pow(highlight,610.));
-    if(submerged) result=mix(floorColor,vec3(.05,.43,.58)*(.32+openSky*.9),.43+fresnel*.35);
+    result+=direct*sunColor*(sparkle*11.4+.14*pow(highlight,610.))*(1.-smoothstep(52.,140.,dist));
+    if(submerged) {
+      vec3 through=refract(ray,N,1.333);
+      float window=smoothstep(.63,.70,facing);
+      vec3 scattering=seaHaze(ray,fogColor);
+      vec3 internal=mix(floorColor*vec3(.18,.57,.65),scattering,.26);
+      vec3 above=mix(airColor(through)*openSky,floorColor,.48);
+      result=mix(internal,above,window);
+    }
     if(!submerged && realm==0 && abs(vWorld.y-seaHeight)<.025 && vNormal.y>.9) {
       float haze = smoothstep(35.,580.,dist)*.32;
       float fog = storm*smoothstep(fogFar*.61,fogFar*3.25,dist);

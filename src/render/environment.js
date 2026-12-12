@@ -76,7 +76,7 @@ export function updateEnvironment(game, dt, underwater) {
   const cloud = env.storm.value;
   env.sunFade.value = realm ? 0 : low * (1 - cloud);
   env.dusk.value = sunset * (1 - cloud);
-  blend('horizon', [0.052,0.102,0.211], [0.51,0.81,1.23], dayMix, [1.19,.65,.369], sunset * 0.76);
+  blend('horizon', [0.052,0.102,0.211], [0.51,0.81,1.23], dayMix, [1.37,.68,.298], sunset * 0.89);
   blend('zenith', [0.004,0.010,0.036], [0.014,0.161,0.55], dayMix, [0.009,0.065,0.211], sunset * 0.65);
   blend('skyLight', [0.095,0.155,0.295], [0.37,0.53,0.77], dayMix, [0.34,0.39,0.51], sunset * 0.94);
   blend('sunColor', [0,0,0], [2.25,2.03,1.68], low, [4.6,2.32,0.74], sunset * low);
@@ -122,10 +122,10 @@ export const atmosphere = /* glsl */ `
   vec3 airColor(vec3 ray) {
     float toward = max(dot(ray,sunDir),0.);
     float up = clamp(ray.y,0.,1.);
-    vec3 sky = mix(zenith,horizon,exp(-9.8*up));
+    vec3 sky = mix(zenith,horizon,exp(-(9.8+2.4*dusk)*up));
     vec3 mid = vec3(.033,.159,.411)*sunFade;
     sky += mid*(1.-storm)*smoothstep(.032,.24,up)*(1.-smoothstep(.22,.66,up));
-    sky += vec3(1.0,0.49,0.16)*dusk*pow(toward,21.)*exp(-9.2*up)*1.64;
+    sky += vec3(1.41,0.54,0.094)*dusk*pow(toward,19.)*exp(-9.4*up)*1.86;
     sky += sunColor*0.008*pow(toward,48.);
     return sky;
   }
@@ -134,7 +134,34 @@ export const atmosphere = /* glsl */ `
     float overcast=storm*(.68-.46*smoothstep(.0,.42,-rd.y));
     return mix(vec3(.06,.21,.33)*skyLight,airColor(rd),.26+overcast)+sunColor*path*.27;
   }
+  vec3 seaHaze(vec3 dir, vec3 fog) {
+    float up=smoothstep(-.57,.20,dir.y);
+    float sun=pow(max(dot(dir,sunDir),0.),6.)*sunFade;
+    vec3 scatter=mix(vec3(.05,.21,.39),vec3(.49,1.26,1.53),up);
+    return fog*scatter*(.38+.62*sunFade)+vec3(.014,.084,.088)*sun;
+  }
+  // Interference of moving wave fronts evaluated on the solid receiver, so
+  // the same stones catch light on both sides of the water.
+  float caustics(vec3 point) {
+    vec2 p=point.xz+point.y*(vec2(.16,.21)-sunDir.xz*.42);
+    p+=vec2(.094,.16)*sin(point.y*4.3+point.zx*1.7+seconds*.41);
+    p+=.17*(textureLod(noiseMap,(point.xy*2.9+point.z*.63+seconds*.14)/256.,0.).ba-.5);
+    float t=seconds*.41;
+    vec2 bend=textureLod(noiseMap,(p*1.37+vec2(t,-t*.73))/256.,0.).ba-.5;
+    vec2 grain=textureLod(noiseMap,(p*4.2+vec2(-t*.8,t)+bend)/256.,0.).ba-.5;
+    vec2 q=p*6.8+bend*2.1+grain*.65;
+    vec2 u=q+sin(q.yx*1.31+t)*.63+sin(q.yx*.53-t*.69)*.87;
+    vec2 arc=cos(u+vec2(t,-t*1.13))+.64*cos(u.yx*1.73-t)+.27*sin(q*2.36+t);
+    float seam=abs(arc.x*arc.y-.08);
+    float focus=.24*exp(-6.4*seam)+.87*exp(-39.*seam);
+    return focus*(.56+.88*bend.y)*(.67+.63*grain.x);
+  }
   vec3 aerial(vec3 c, vec3 ray, float distanceToEye, float nearFog, float farFog, vec3 fog, float outside) {
+    if(submerged && realm==0 && fog.b>fog.r && quality>=2) {
+      vec3 fade=exp(-distanceToEye*vec3(.135,.074,.056));
+      fade*=1.-smoothstep(farFog*.65,farFog,distanceToEye);
+      return mix(seaHaze(ray,fog),c,fade);
+    }
     if (realm!=0 || submerged) {
       float amount = smoothstep(nearFog,farFog,distanceToEye);
       return mix(c,fog,amount);

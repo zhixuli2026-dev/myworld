@@ -7,6 +7,8 @@ import { waterInputs, openWater } from './water.js';
 import { Horizon } from './horizon.js';
 import { makeSky } from './sky.js';
 import { Display } from './display.js';
+import { updateMeadow } from './meadow.js';
+import { makeMotes } from './motes.js';
 
 const profiles = {
   performance: { quality: 0, shadows: 0, reflection: 0 },
@@ -47,6 +49,8 @@ export class WorldRenderer {
     this.sky = makeSky();
     this.horizon = new Horizon(game.scene);
     this.sea = openWater();
+    this.motes=makeMotes();
+    game.scene.add(this.motes);
     game.scene.add(this.sea);
     game.scene.add(this.sky);
     this.lightFocus = new THREE.Vector3();
@@ -126,7 +130,9 @@ export class WorldRenderer {
     const {scene, camera, world, settings} = view;
     const r = this.renderer;
     updateEnvironment(view, dt, !!view.cameraFluid);
-    this.sky.visible = !env.submerged.value;
+    const underwater=env.submerged.value && !env.realm.value && scene.fog.color.b>scene.fog.color.r;
+    this.sky.visible = !env.submerged.value || (underwater && this.profile.quality>=2);
+    if(underwater) this.sky.material.uniforms.waterHaze.value.copy(scene.fog.color);
     this.horizon.update(world,camera.position);
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -138,15 +144,15 @@ export class WorldRenderer {
     let fluids = this.sea.visible;
     for (const chunk of world.chunks.values()) {
       if (chunk.meshGrass) {
-        const range = this.profile.quality>=2 ? 49 : 34;
-        const near = (chunk.cx*16+8-camera.position.x)**2 + (chunk.cz*16+8-camera.position.z)**2 < range**2;
-        chunk.meshGrass.visible = near && this.profile.quality>0 && !env.realm.value && !env.submerged.value;
-        chunk.meshGrass.geometry.setDrawRange(0, this.profile.quality>=2 ? 168 : 72);
+        const d2 = (chunk.cx*16+8-camera.position.x)**2 + (chunk.cz*16+8-camera.position.z)**2;
+        updateMeadow(chunk.meshGrass,d2,env.realm.value || env.submerged.value ? 0 : this.profile.quality);
       }
       if (!fluids && chunk.meshFluid && this.frustum.intersectsObject(chunk.meshFluid)) fluids=true;
     }
     const {x:w,y:h} = r.getDrawingBufferSize(this.size);
     if (w<=0 || h<=0) return;
+    this.motes.visible=this.profile.quality===3 && (underwater || (env.realm.value!==0 && !env.submerged.value));
+    this.motes.material.uniforms.pixelHeight.value=h;
     this.opaque.setSize(w,h);
     this.liquid.setSize(fluids?w:1,fluids?h:1);
     const glow = this.profile.quality>0;
@@ -169,6 +175,8 @@ export class WorldRenderer {
       waterInputs.mirror.value = waterInputs.hasMirror.value ? this.mirror.texture : null;
       waterInputs.clipping.value.set(camera.near,camera.far);
       waterInputs.viewport.value.set(w,h);
+      const projection=camera.projectionMatrix.elements;
+      waterInputs.inverseFocal.value.set(1/projection[0],1/projection[5]);
       const mask=camera.layers.mask, bg=scene.background;
       camera.layers.set(WATER_LAYER);
       scene.background=null;

@@ -68,7 +68,9 @@ function sprig(buf, id, x,y,z, width,height, angle, lean, sky, lamp, tilt=0) {
     tx-dx,y+height-tilt,tz-dz, tx+dx,y+height+tilt,tz+dz);
   buf.uv.push(u0,v0,u1,v0,u0,v1,u1,v1);
   for(let j=0;j<4;j++) {
-    buf.surface.push(id,6,0);
+    // Decorative cards have no emission. Pack their height in centimetres
+    // so the distance fade can shorten each one without turning it upside down.
+    buf.surface.push(id,6,Math.round(height*100));
     buf.light.push(sky,lamp);
     buf.shade.push(j<2 ? .61 : 1);
   }
@@ -144,7 +146,7 @@ export class Mesher {
               grass.push(wx+.5, y+1, wz+.5, lamp);
               const hash=scatter(wx,wy,wz);
               const u=(hash&255)/255,v=(hash>>>8&255)/255,r=(hash>>>16&255)/255;
-              const h=.22+r*r*.35, angle=(hash>>>24)*.02455;
+              const h=.32+r*r*.39, angle=(hash>>>24)*.02455;
               const fern=r>.74 && hash%3!==0;
               const id=fern ? layer.fern : layer.grass_blade;
               const ax=wx+.1+u*.8, az=wz+.1+v*.8;
@@ -152,7 +154,7 @@ export class Mesher {
               sprig(cross,id,ax,wy+.96,az,h*1.38,h*.91,angle+1.57,-.12,sky,lamp);
               if (!above && (u<.58 || def.name==='peat')) {
                 sprig(cross,layer.grass_blade,wx+.86-u*.72,wy+.97,wz+.86-v*.72,
-                  .65,.21+u*.15,angle+.83,.05,sky,lamp);
+                  .76,.31+u*.21,angle+.83,.05,sky,lamp);
               }
             }
           }

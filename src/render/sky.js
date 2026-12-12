@@ -6,6 +6,7 @@ const skyFragment = /* glsl */ `
   ${atmosphere}
   uniform sampler2D cloudsFar;
   uniform bool skyReady;
+  uniform vec3 waterHaze;
   // The distant cirrus sheet supplies fine detail while the closer bank is ray marched.
   vec3 distantClouds(vec3 c, vec3 rd) {
     if(!skyReady || rd.y<=0. || rd.y>.76) return c;
@@ -18,7 +19,10 @@ const skyFragment = /* glsl */ `
     float key=smoothstep(.43,1.,photo.r);
     vec3 value=skyLight*(.66+1.05*key) + sunColor*(.03+.67*pow(key,3.)+.13*nearSun*key);
     value+=skyLight*key*pow(key,8.);
-    return mix(c,max(value,c*(1.-cloud*.46)),edge*cloud*(1.-.66*storm));
+    float silver=smoothstep(.56,.96,key)*(.33+.67*nearSun);
+    value*=mix(vec3(.61,.64,.74),vec3(1.14,1.04,.94),key);
+    value+=sunColor*silver*.27;
+    return mix(c,max(value,c*(1.-cloud*.53)),edge*cloud*(1.-.66*storm));
   }
   float density(vec3 p) {
     float a = volume(p)*0.54+volume(p*2.08)*0.26+volume(p*4.24)*0.13+volume(p*9.6)*0.07;
@@ -63,6 +67,10 @@ const skyFragment = /* glsl */ `
   }
   void main() {
     vec3 rd=normalize(direction);
+    if(submerged) {
+      gl_FragColor=vec4(seaHaze(rd,waterHaze),1.);
+      return;
+    }
     if(realm!=0){
       vec3 ray=rd*3.;
       float a=volume(ray+vec3(0.,0.,seconds*.014));
@@ -113,7 +121,7 @@ export function makeSky() {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { ...env, cloudsFar:{value:cloudsFar}, skyReady },
+    uniforms: { ...env, cloudsFar:{value:cloudsFar}, skyReady,waterHaze:{value:new THREE.Color()} },
     vertexShader: /* glsl */ `
       varying vec3 direction;
       void main(){

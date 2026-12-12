@@ -33,6 +33,13 @@ export class FrontierSky {
     this.snow = new THREE.Points(weatherGeometry(1), new THREE.PointsMaterial({
       color: 0xfffaf0, size: 0.075, transparent: true, opacity: 0.8, depthWrite: false,
     }));
+    this.snow.material.onBeforeCompile = shader => {
+      shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>', `
+        vec2 flake=gl_PointCoord-.5;
+        diffuseColor.a*=1.-smoothstep(.025,.25,dot(flake,flake));
+        #include <alphatest_fragment>
+      `);
+    };
     this.rain.frustumCulled = this.snow.frustumCulled = false;
     scene.add(this.rain, this.snow);
     this.hide();

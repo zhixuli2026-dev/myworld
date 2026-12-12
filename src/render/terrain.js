@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { env, atmosphere, shadowCode } from './environment.js';
 import { surfaceDefines, surfaces } from './surfaces.js';
 import { waterFragment, waterInputs } from './water.js';
+import { geology } from './geology.js';
 
 const vertex = /* glsl */ `
   attribute float shade;
@@ -31,16 +32,15 @@ const vertex = /* glsl */ `
     vWorld = (modelMatrix*vec4(position,1.)).xyz;
     bool needleSpray=materialId==T_PINE_NEEDLES && surface.y==6.;
     bool detailPlant=(materialId>=T_TWIG && materialId<=T_GRASS_BLADE) || needleSpray;
-    if(needleSpray) emission=-2.;
     if(detailPlant) {
+      emission=needleSpray ? -2. : 0.;
       float d=distance(observer,vWorld);
-      float reach=(materialId==T_TWIG || needleSpray)?65.:34.;
+      float reach=(materialId==T_TWIG || needleSpray)?72.:48.;
       if(!woodlandReady || quality<3) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
       }
-      float scale=1.-smoothstep(reach*.77,reach,d);
-      vWorld.y-=(1.-scale)*tile.y*(materialId==T_TWIG?.8:.4);
+      vWorld.y-=smoothstep(reach*.73,reach,d)*tile.y*surface.z*.01;
     }
     bool tree = materialId==T_LEAVES || materialId==T_PINE_NEEDLES || materialId==T_TWIG;
     bool stem = materialId>=T_REEDS && materialId<=T_GRASS_BLADE;
@@ -87,6 +87,11 @@ const textures = /* glsl */ `
     float edge = max(abs(tile.x-.5),abs(tile.y-.5));
     return alpha<.68 || alpha-8.*max(0.,edge-.36)<.33;
   }
+  bool clippedSpray(vec4 texel) {
+    vec2 p=abs(tile-.5);
+    float contour=dot(p,p)*.94+max(p.x,p.y)*.38;
+    return texel.a<.51 || contour>.41 || texel.g<.026+.13*contour;
+  }
 `;
 
 const fragment = /* glsl */ `
@@ -94,6 +99,7 @@ const fragment = /* glsl */ `
   ${textures}
   ${atmosphere}
   ${shadowCode}
+  ${geology}
   uniform vec3 fogColor, observer;
   uniform float fogNear, fogFar, skyBrightness;
   void main() {
@@ -103,16 +109,17 @@ const fragment = /* glsl */ `
     vec3 V = eye/max(.001,dist);
     int id = materialId;
     bool foliage = leaves(id) || id==T_TWIG;
-    if(emission< -1.5 && (dist<1.42 || dist>65.)) discard;
+    if(emission< -1.5 && (dist<1.42 || dist>72.)) discard;
     if(id>=T_TWIG && id<=T_GRASS_BLADE) {
       float range=distance(vWorld,observer);
-      if(range>(id==T_TWIG?65.:34.) || range<(id==T_TWIG?.92:.38)) discard;
+      if(range>(id==T_TWIG?72.:48.) || range<(id==T_TWIG?.92:.38)) discard;
     }
     bool herb = (id>=T_REEDS && id<=T_DANDELION) || id==T_FERN || id==T_GRASS_BLADE;
     vec2 st = uvFor(id);
     vec3 N=vNormal;
     vec3 U=abs(N.x)>.5 ? vec3(0,0,1) : vec3(1,0,0);
     vec3 B=abs(N.y)>.5 ? vec3(0,0,1) : vec3(0,1,0);
+    vec2 orientation=vec2(st.x==tile.x ? 1. : -1.,1.);
     int slot=id;
     bool bank = (id==T_GRASS_SIDE || id==T_PEAT) && abs(N.y)<.5;
     bool stone = id==T_COBBLESTONE || id==T_STONE_BRICKS;
@@ -128,8 +135,8 @@ const fragment = /* glsl */ `
       if(id==T_GRAVEL || ((id==T_STONE || id==T_DIRT || id==T_SAND || id==T_PEAT) &&
          N.y>.5 && vWorld.y<seaHeight-.2 && vWorld.y>seaHeight-12. && realm==0)) slot=T_RIVERBED;
       if (slot==T_BANK || slot==T_OAK_RIDGE || slot==T_TIMBER || slot==T_FIELDSTONE) {
-        if (seed>.5) st.x=1.-st.x;
-        if (slot==T_FIELDSTONE && fract(seed*7.1)>.5) st.y=1.-st.y;
+        if (seed>.5) {st.x=1.-st.x; orientation.x*=-1.;}
+        if (slot==T_FIELDSTONE && fract(seed*7.1)>.5) {st.y=1.-st.y; orientation.y=-1.;}
         if (slot==T_BANK) {
           st.x += seed*.52;
           st.y += .115*sin(seed*11.)*sin(st.y*3.14);
@@ -139,21 +146,25 @@ const fragment = /* glsl */ `
     }
     if(mineralsReady && id==T_FURNACE_FRONT_LIT) slot=T_FURNACE_FRONT;
     if(detailed && id==T_FURNACE_SIDE) slot=T_STONE_BRICKS;
-    if (id==T_STONE || id==T_DIRT || slot==T_END_STONE || id==T_NETHERRACK || slot==T_SNOW || slot==T_SAND || slot==T_SOUL_SAND) {
-      // Crossing multiple blocks per patch breaks mirrored seams in cliffs and caves.
+    bool natural=slot==T_STONE || slot==T_DIRT || slot==T_END_STONE || slot==T_NETHERRACK ||
+      slot==T_SNOW || slot==T_SAND || slot==T_SOUL_SAND || slot==T_TERRACOTTA || slot==T_RIVERBED;
+    if (natural) {
       vec2 plane=vec2(dot(vWorld,U),dot(vWorld,B));
-      st=plane*.541+sin(plane.yx*1.24)*.039;
+      float frequency=slot==T_RIVERBED?.86:slot==T_TERRACOTTA?.41:.57;
+      st=plane*frequency+sin(plane.yx*1.24)*.039;
+      orientation=vec2(1.);
     }
     vec3 coord = vec3(st,float(slot-1));
     vec4 color;
     vec4 micro = vec4(.5,.5,.86,.5);
-    if (hasLayer(slot)) {
-      if (improved && quality==3 && dist<20. && !reflecting && (stone || wood || bank || slot==T_RIVERBED)) {
+    if (natural && hasLayer(slot) && quality==3 && !reflecting) {
+      vec2 look=vec2(dot(V,U),dot(V,B))/max(.48,dot(V,N));
+      outcrop(coord,dist,look,color,micro);
+    } else if (hasLayer(slot)) {
+      if (improved && quality==3 && dist<20. && !reflecting && (stone || wood || bank)) {
         // Shallow relief in the tangent plane with a gradual fade at block edges.
-        vec2 eyeSlope=vec2(dot(V,U),dot(V,B));
-        if(st.x!=tile.x) eyeSlope.x*=-1.;
-        if(st.y!=tile.y) eyeSlope.y*=-1.;
-        vec2 edge=min(st,1.-st);
+        vec2 eyeSlope=vec2(dot(V,U),dot(V,B))*orientation;
+        vec2 edge=min(tile,1.-tile);
         float lod=clamp(log2(dist*.35),.0,3.);
         float scale=(stone ? .068 : (slot==T_TIMBER || slot==T_PLANKS) ? .017 : .042);
         vec2 delta=eyeSlope*scale*smoothstep(.0,.09,min(edge.x,edge.y))*(1.-smoothstep(11.,20.,dist))/max(.43,dot(V,N));
@@ -172,7 +183,8 @@ const fragment = /* glsl */ `
     } else {
       color=texture2D(map,vUv);
     }
-    if(emission<0. && (quality==0 || dist<1.75 || dist>55. || clippedLeaf(color.a) || color.g < .062+.056*length(tile-.5))) discard;
+    if(emission==-1. && (quality==0 || dist<1.75 || dist>55. || clippedLeaf(color.a) || color.g < .062+.056*length(tile-.5))) discard;
+    if(emission==-2. && clippedSpray(color)) discard;
     if ((foliage || herb || !hasLayer(slot)) && color.a<(foliage ? .29 : .37)) discard;
     vec3 base=color.rgb;
     float outside=clamp(vLight.x,0.,1.);
@@ -194,8 +206,20 @@ const fragment = /* glsl */ `
     if (improved && slot==T_FIELDSTONE) base*=vec3(.78,.8,.78)*(.61+.48*seed);
     if (slot==T_TIMBER || id==T_PLANKS) base*=vec3(.84,.9,.91);
     if (id==T_TERRACOTTA || id==T_NETHERRACK) base*=.76+.29*noise(vWorld.xz*.55+vWorld.y);
-    if (id==T_NETHERRACK) base*=vec3(.69,.86,.87);
-    if (id==T_END_STONE) base*=vec3(.83,.92,1.15);
+    if (id==T_NETHERRACK) {
+      float basalt=smoothstep(.29,.72,variation+.23*noise(vWorld.xz*.11+vWorld.y*.41));
+      base*=mix(vec3(.69,.86,.87),vec3(.12,.44,.59),basalt);
+    }
+    if (id==T_END_STONE) {
+      float layers=noise(vWorld.xz*.187+vWorld.y*.15);
+      float dust=smoothstep(.24,.78,layers*.75+variation*.25);
+      base*=mix(vec3(.31,.35,.67),vec3(.92,1.02,1.19),dust);
+    }
+    if (quality>=2 && (slot==T_STONE || slot==T_TERRACOTTA)) {
+      float strata=vWorld.y*.83+noise(vWorld.xz*.19)*.51+noise(vWorld.xz*.59)*.13;
+      float bands=noise(vec2(strata*3.7,strata*.12));
+      base*=mix(vec3(.67,.71,.82),vec3(1.2,1.09,.93),bands);
+    }
     if (wood || stone || id==T_CHEST_FRONT || id==T_WOOL_WHITE) {
       // A narrow bevel on worked blocks catches glancing light.
       vec2 edge = min(st,1.-st);
@@ -204,13 +228,12 @@ const fragment = /* glsl */ `
       base *= 1.-.16*max(abs(slope.x),abs(slope.y));
     }
     vec2 slope=(micro.xy*2.-1.)*(1.-smoothstep(15.,43.,dist));
-    if(abs(st.x-tile.x)>.0001) slope.x=-slope.x;
-    if(abs(st.y-tile.y)>.0001) slope.y=-slope.y;
+    slope*=orientation;
     vec3 n=normalize(N+U*slope.x+B*slope.y);
     float rough = micro.b;
     bool mineral=(id>=T_COAL_ORE && id<=T_OBSIDIAN) || id==T_PURPUR_BLOCK;
     if(mineral) rough=.34;
-    if(id==T_SNOW) base=mix(base,vec3(.75,.78,.82),.56)*.8;
+    if(id==T_SNOW) base=mix(base,vec3(.75,.78,.82),.42)*.83;
     float wet=wetness*outside*smoothstep(.38,1.,N.y);
     if(quality>=2 && wet>.09 && !(herb || foliage)){
       float puddle=smoothstep(.41,.69,noise(vWorld.xz*1.38)+.17*noise(vWorld.xz*5.));
@@ -297,9 +320,12 @@ const fragment = /* glsl */ `
         spec+=airColor(bounced)*wet*wet*sky*(.017+.21*pow(1.-nv,3.));
       }
       if(submerged) {
-        light*=vec3(.38,.86,1.);
-        float stripe=volume(vec3(vWorld.xz*2.+vWorld.y*.2,seconds*.55));
-        light+=vec3(.31,.72,.77)*sky*sunFade*smoothstep(.44,.5,stripe)*(1.-smoothstep(.5,.56,stripe));
+        float depth=max(0.,seaHeight-vWorld.y);
+        light*=vec3(.45,.88,1.)*exp(-depth*vec3(.115,.053,.032));
+        if(quality>=2 && dist<24. && sunFade>.01){
+          float stripe=caustics(vWorld)*(1.-smoothstep(11.,24.,dist));
+          light+=vec3(1.68,2.71,2.39)*stripe*outside*sunFade*(.24+.76*sun);
+        }
       }
     } else {
       // Cave glow and cool raking light keep the relief legible away from lamps.
@@ -309,25 +335,32 @@ const fragment = /* glsl */ `
       if (realm==1) {
         vec3 ember=vec3(.98,.30,.131);
         float lavaGlow=1.-smoothstep(30.,58.,vWorld.y);
-        light+=vec3(.113,.096,.132)+ember*(.12+rake*.68)*(.35+vein*.66);
-        light+=ember*(1.2-N.y)*lavaGlow*(.63+.28*sin(seconds*.62+vein*8.));
+        light+=vec3(.089,.094,.145)+ember*(.12+rake*.57)*(.35+vein*.66);
+        light+=ember*(1.2-N.y)*lavaGlow*(.53+.18*sin(seconds*.62+vein*8.));
         spec+=vec3(.12,.036,.009)*lavaGlow*pow(max(0.,dot(n,normalize(V+key))),8.);
       } else {
-        light+=vec3(.152,.157,.34)*(.65+.35*n.y)+vec3(.64,.61,1.09)*rake*(.62+.64*vein);
+        light+=vec3(.152,.157,.34)*(.65+.35*n.y)+vec3(.59,.61,1.09)*rake*(.62+.64*vein);
+        light+=vec3(.033,.18,.21)*max(0.,dot(n,normalize(vec3(.68,.21,-.61))))*vein;
         spec+=vec3(.28,.21,.46)*pow(max(0.,dot(n,normalize(V+key))),mineral?16.:37.);
       }
     }
     // Light carried in hand is visual only. It never changes spawning, crop growth or saves.
     if(heldLight>0. && !reflecting && dist<8.) {
       float darkness=1.-sunFade*outside;
-      float beam=(.22+.78*max(0.,dot(n,V)))*(1.-smoothstep(3.,8.,dist));
-      light+=vec3(1.,.56,.21)*heldLight*beam*darkness*(1.+.037*sin(seconds*13.))/(1.+dist*dist*.52);
+      vec3 toLamp=eye+vec3(.34,-.28,.18);
+      float beam=(.17+.83*max(0.,dot(n,normalize(toLamp))))*(1.-smoothstep(4.,8.,dist));
+      float power=heldLight*darkness*(1.+.037*sin(seconds*13.))/(1.+dist*dist*.32);
+      light+=vec3(1.,.56,.21)*beam*power;
+      if(mineral || natural) {
+        float sheen=pow(max(0.,dot(n,normalize(V+normalize(toLamp)))),14.);
+        spec+=vec3(.16,.089,.042)*sheen*power*(mineral?1.6:.46);
+      }
     }
     if(realm==0 && outside<.82) {
       float cover=1.-smoothstep(.03,.82,outside);
       vec3 incident=normalize(vec3(.48,.38,.81));
       float rake=max(dot(n,incident),.0);
-      light+=cover*vec3(.046,.062,.089)*(.58+1.48*rake);
+      light+=cover*vec3(.062,.093,.147)*(.56+1.58*rake);
       if(mineral || stone) spec+=cover*vec3(.1,.14,.20)*(.18+block)*pow(max(0.,dot(n,V)),7.);
     }
     vec3 result=(base*light+spec)*occ;
@@ -385,10 +418,11 @@ export function casterMaterial(atlas) {
       uniform vec3 observer;
       void main(){
         int i=materialId;
-        if(i>=T_TWIG && i<=T_GRASS_BLADE && distance(observer,vWorld)>(i==T_TWIG?65.:34.)) discard;
+        if(i>=T_TWIG && i<=T_GRASS_BLADE && distance(observer,vWorld)>(i==T_TWIG?72.:48.)) discard;
         if (hasLayer(i) && (leaves(i) || (i>=T_REEDS && i<=T_GRASS_BLADE))) {
           vec4 texel=texture(albedo,vec3(uvFor(i),float(i-1)));
-          if(texel.a<.35 || (emission<0. && (clippedLeaf(texel.a) || texel.g<.09))) discard;
+          if(texel.a<.35 || (emission==-1. && (clippedLeaf(texel.a) || texel.g<.09)) ||
+            (emission==-2. && clippedSpray(texel))) discard;
         } else if (!hasLayer(i) && texture2D(map,vUv).a<.37) discard;
         gl_FragColor=vec4(1.);
       }

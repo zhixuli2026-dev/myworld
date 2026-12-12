@@ -12,9 +12,46 @@ const prelude = /* glsl */ `
   float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 const bloom = /* glsl */ `
-  uniform highp sampler2D depthMap;
-  uniform vec2 sunScreen;
-  uniform float rays;
+  uniform highp sampler2D depthMap, fluidDepth;
+  uniform highp sampler2DShadow sunDepth;
+  uniform sampler2D noiseMap;
+  uniform vec2 sunScreen, rangeZ, inverseFocal;
+  uniform float rays, sunFade, dusk, storm, seconds;
+  uniform int quality;
+  uniform bool submerged;
+  uniform mat4 eyeToSun, eyeToWorld;
+  uniform vec3 sunDir;
+  // Integrate single scattering up to the first opaque or liquid surface.
+  // The shadow transform is orthographic. Step in its space to avoid another
+  // matrix multiply per sample and keep the low-resolution pass inexpensive.
+  float scattering(){
+    vec3 ray=vec3((st*2.-1.)*inverseFocal,-1.);
+    float z=min(textureLod(depthMap,st,0.).r,textureLod(fluidDepth,st,0.).r);
+    float end=rangeZ.x*rangeZ.y/(rangeZ.y-z*(rangeZ.y-rangeZ.x));
+    float path=min(length(ray)*end,submerged?18.:39.);
+    ray=normalize(ray);
+    vec3 dir=mat3(eyeToWorld)*ray;
+    vec3 start=eyeToSun[3].xyz*.5+.5;
+    vec3 delta=mat3(eyeToSun)*ray*.5;
+    float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float sum=0.;
+    for(int i=0;i<24;++i) {
+      float d=path*(float(i)+jitter)/24.;
+      vec3 p=start+delta*d;
+      float visible=texture(sunDepth,p);
+      if(submerged) {
+        vec3 samplePos=eyeToWorld[3].xyz+dir*d;
+        vec2 column=samplePos.xz-samplePos.y*sunDir.xz*.72;
+        vec2 waves=textureLod(noiseMap,(column*1.82+vec2(seconds*.16,-seconds*.12))/256.,0.).ba;
+        visible*=smoothstep(.51,.83,waves.x*.65+waves.y*.35)*exp(-d*.067);
+      }
+      sum+=visible;
+    }
+    float cosTheta=max(0.,dot(sunDir,dir));
+    float phase=.055+.24*pow(cosTheta,3.)+.72*pow(cosTheta,16.);
+    float density=submerged ? .043*(.38+cosTheta) : (.00082+.00066*dusk+.0011*storm)*phase;
+    return sunFade*density*sum*path/24.;
+  }
   void main() {
     vec3 sum=vec3(0.);
     for(int i=0;i<4;i++) {
@@ -23,7 +60,9 @@ const bloom = /* glsl */ `
       sum+=min(vec3(5.),c)*smoothstep(.95,2.2,brightness(c))*.25;
     }
     float beam=0.;
-    if(rays>0.) {
+    if(quality==3 && sunFade>.005) {
+      beam=scattering();
+    } else if(rays>0.) {
       vec2 dir=sunScreen-st;
       float len=length(dir);
       vec2 q=st;
@@ -48,6 +87,7 @@ const blur = /* glsl */ `
 const screen = /* glsl */ `
   uniform sampler2D glow;
   uniform vec3 sunColor;
+  uniform bool submerged;
   uniform int quality;
   uniform float exposure;
   uniform highp sampler2D depthMap, fluidDepth;
@@ -98,7 +138,8 @@ const screen = /* glsl */ `
     if(quality>=2) c*=contact();
     if(quality>0) {
       vec4 halo=texture2D(glow,st);
-      c+=halo.rgb*.057+halo.a*sunColor*.018;
+      vec3 beamColor=quality==3 ? (submerged ? vec3(.08,.78,.88) : sunColor) : sunColor*.018;
+      c+=halo.rgb*.068+halo.a*beamColor;
     }
     c=max(vec3(0.),c*exposure);
     // Shoulder roll-off retains color in the sky and highlights on the water.
@@ -122,6 +163,10 @@ export class Display {
       source:{value:null}, glow:{value:null}, depthMap:{value:null},
       stepUV:{value:new THREE.Vector2()}, sunScreen:{value:new THREE.Vector2()},
       quality:env.quality, sunColor:env.sunColor, rays:{value:0}, exposure:{value:1},
+      sunDir:env.sunDir, sunDepth:env.sunDepth, sunFade:env.sunFade, dusk:env.dusk, storm:env.storm,
+      submerged:env.submerged, noiseMap:env.noiseMap, seconds:env.seconds,
+      eyeToSun:{value:new THREE.Matrix4()}, eyeToWorld:{value:new THREE.Matrix4()},
+      inverseFocal:{value:new THREE.Vector2()},
     };
     const pass = code => new THREE.ShaderMaterial({
       uniforms:this.uniforms, vertexShader, fragmentShader:prelude+code, depthWrite:false, depthTest:false,
@@ -146,20 +191,24 @@ export class Display {
 
   finish(source, depth, a, b, camera, brightness) {
     const u=this.uniforms;
+    u.rangeZ.value.set(camera.near,camera.far);
+    u.fluidDepth.value=source.depthTexture;
+    u.depthMap.value=depth;
     if(env.quality.value>0) {
       this.sun.copy(env.sunDir.value).add(camera.position).project(camera);
       u.sunScreen.value.set(this.sun.x*.5+.5,this.sun.y*.5+.5);
       u.rays.value = this.sun.z<1 && Math.max(Math.abs(this.sun.x),Math.abs(this.sun.y))<1.02 &&
         !env.submerged.value ? env.sunFade.value : 0;
-      u.depthMap.value = depth;
+      const e=camera.projectionMatrix.elements;
+      u.inverseFocal.value.set(1/e[0],1/e[5]);
+      u.eyeToWorld.value.copy(camera.matrixWorld);
+      u.eyeToSun.value.multiplyMatrices(env.shadowVP.value,camera.matrixWorld);
       this.draw(this.extract,source,a);
       this.draw(this.blur,a,b,1.65,0);
       this.draw(this.blur,b,a,0,1.65);
       u.glow.value=a.texture;
     } else u.glow.value=null;
-    u.rangeZ.value.set(camera.near,camera.far);
     u.focal.value=camera.projectionMatrix.elements[5]*source.height*.5;
-    u.fluidDepth.value=source.depthTexture;
     u.exposure.value=brightness*(env.realm.value ? .89 : 1.18-.46*env.sunFade.value);
     this.draw(this.output,source,null);
   }
