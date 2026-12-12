@@ -1,40 +1,78 @@
+import { FrontierSky } from '../world/frontier-sky.js';
 import { DayNight } from '../daynight.js';
 import { DimensionManager } from '../dimension.js';
 import { FRONTIER_VERSION } from '../world/frontier.js';
 
 const $ = id => document.getElementById(id);
 
-// Independent from the game lifecycle. No player, world slot, inventory,
-// simulation or autosave is started. The regular chunk and rendering code is used.
+// These are seed and camera bookmarks. Materials, terrain, sunlight and water
+// are shared with the game. The preview owns no player slot or save timers.
+const places = {
+  camp: ['水边营地',20260721,30.5,66.12,37.5,.78,-.10],
+  meadow: ['花原山谷',42,0,80.62,0,.12,-.18],
+  forest: ['林间山脊',1729,-77,92.62,-77,.31,-.22],
+  shoreline: ['沙砾海岸',1729,88,68.62,88,.47,-.18],
+  dunes: ['流沙丘',42,88,77.62,165,.27,-.18],
+  winter: ['雪松林',42,22,93.62,-22,.08,-.27,'overworld','snow'],
+  rain: ['雨中湿地',1729,-44,67.62,-88,-.17,-.07,'overworld','rain'],
+  cave: ['火把石窟',42,-11.5,45.62,11.5,1.57,-.16],
+  nether: ['下界熔岩海',42,-55,36.62,-35,.14,-.11,'nether'],
+  end: ['末地浮岛',42,11,56.62,21,.53,.08,'end'],
+};
+
 export function bindLookout(game) {
-  const overlay = $('lookout'), open = $('btn-lookout');
-  const { scene, camera, settings, graphics } = game;
-  let view, frame, previous, pointer;
+  const overlay=$('lookout'), open=$('btn-lookout');
+  const {scene,camera,settings,graphics}=game;
+  const select=$('lookout-place'), time=$('lookout-time');
+  for(const [id,[name]] of Object.entries(places)) select.add(new Option(name,id));
+  let view,frame,previous,pointer;
+
   function draw(now) {
     if (!view) return;
-    const dt = Math.min(.05, Math.max(0, (now - previous) / 1000));
-    previous = now;
-    const { world, daynight } = view;
-    world.update(camera.position.x, camera.position.z);
-    daynight.time = +$('lookout-time').value;
+    const dt=Math.min(.05,Math.max(0,(now-previous)/1000));
+    previous=now;
+    const {world,daynight,frontierSky:sky}=view;
+    world.update(camera.position.x,camera.position.z);
+    daynight.time=+time.value;
     daynight.update(0);
-    scene.fog.near = world.renderDistance * 9.6;
-    scene.fog.far = world.renderDistance * 17.92;
+    if (world.name==='overworld') {
+      scene.fog.near=world.renderDistance*9.6;
+      scene.fog.far=world.renderDistance*17.92;
+    } else {
+      const end=world.name==='end';
+      scene.fog.color.setHex(end ? 0x0a0818 : 0x330a08);
+      scene.fog.near=end ? 20 : 25;
+      scene.fog.far=end ? 120 : 90;
+      world.setSkyLight(end ? .5 : .45,scene.fog.color);
+      world.setFog(scene.fog.near,scene.fog.far,scene.fog.color);
+    }
+    if (sky) {
+      sky.clock+=dt;
+      if (sky.rain.visible) sky.animatePrecipitation(sky.rain,camera.position,15,2);
+      if (sky.snow.visible) sky.animatePrecipitation(sky.snow,camera.position,2.1,1);
+    }
     graphics.render(dt,view);
-    $('lookout-load').hidden = world.chunks.size >= 49;
-    frame = requestAnimationFrame(draw);
+    $('lookout-load').hidden=world.chunks.size>=Math.min(49,(world.renderDistance*2+1)**2);
+    frame=requestAnimationFrame(draw);
   }
+
   function reset() {
-    camera.position.set(30.5,66.12,37.5);
-    camera.rotation.set(-.1,.78,0,'YXZ');
+    const [,,x,y,z,yaw,pitch]=places[select.value];
+    camera.position.set(x,y,z);
+    camera.rotation.set(pitch,yaw,0,'YXZ');
   }
-  function close() {
-    if (!view) return;
+
+  function release() {
     cancelAnimationFrame(frame);
-    const {world,daynight} = view;
+    const {world,daynight,frontierSky:sky}=view;
     world.terrainWorker?.terminate();
-    for (const chunk of world.chunks.values()) world.disposeMesh(chunk);
-    for (const material of [world.matSolid,world.matFluid,world.matCross]) material.dispose();
+    if (sky) for (const m of [sky.rain,sky.snow]) {
+      scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+    for(const chunk of world.chunks.values())world.disposeMesh(chunk);
+    for(const material of [world.matSolid,world.matFluid,world.matCross])material.dispose();
     scene.remove(daynight.sun,daynight.ambient);
     scene.background=null;
     scene.fog=null;
@@ -42,26 +80,48 @@ export function bindLookout(game) {
     camera.position.set(0,0,0);
     camera.rotation.set(0,0,0);
     pointer=view=null;
+  }
+
+  function close() {
+    if(!view)return;
+    release();
     overlay.hidden=true;
     document.body.classList.remove('viewing');
     $('title-screen').style.display='';
     open.focus();
   }
-  open.onclick=()=>{
-    if (view || game.running || game.starting) return;
-    const world = new DimensionManager(scene,20260721,FRONTIER_VERSION).getOrCreate('overworld');
-    world.renderDistance = Math.min(8,settings.get('renderDistance'));
-    const daynight = new DayNight(scene,world);
-    view={ world,daynight,scene,camera,settings };
-    $('title-screen').style.display='none';
-    document.body.classList.add('viewing');
-    overlay.hidden=false;
+
+  function start() {
+    const [,seed,,,,,,realm='overworld',weather]=places[select.value];
+    const world=new DimensionManager(scene,seed,FRONTIER_VERSION).getOrCreate(realm);
+    world.renderDistance=Math.min(8,settings.get('renderDistance'));
+    time.disabled=realm!=='overworld' || select.value==='cave';
+    view={world,daynight:new DayNight(scene,world),scene,camera,settings};
+    if(select.value==='cave') view.inventory={selectedStack:{key:'torch'}};
+    if(weather){
+      const sky=view.frontierSky=new FrontierSky(scene,seed);
+      sky.kind=weather;
+      sky.rain.visible=weather==='rain';
+      sky.snow.visible=weather==='snow';
+    }
     $('lookout-load').hidden=false;
-    $('lookout-close').focus();
     reset();
     world.preload(camera.position.x,camera.position.z,null,1);
     previous=performance.now();
     frame=requestAnimationFrame(draw);
+  }
+  open.onclick=()=>{
+    if(view || game.running || game.starting)return;
+    $('title-screen').style.display='none';
+    document.body.classList.add('viewing');
+    overlay.hidden=false;
+    $('lookout-close').focus();
+    start();
+  };
+  select.onchange=()=>{
+    if(!view)return;
+    release();
+    start();
   };
   $('lookout-close').onclick=close;
   $('lookout-reset').onclick=reset;

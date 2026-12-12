@@ -71,7 +71,13 @@ body:is(.viewing,.hide-hud) :is(#crosshair,#hud,#debug,#expedition-hud,#expediti
   border-radius:9px; cursor:default; font-size:14px; user-select:none;
 }
 #lookout-load { position:absolute; top:20px; pointer-events:none; }
-#lookout-controls { display:flex; align-items:center; gap:10px; }
+#lookout-controls { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:10px; max-width:100%; }
+#lookout-controls select:disabled { opacity:.45; cursor:default; }
+@media (max-width:530px) {
+  #lookout:not([hidden]) { padding:10px; }
+  #lookout-controls { gap:5px; padding:6px; font-size:13px; }
+  body #lookout-controls :is(button,select) { padding:6px; }
+}
 #lookout-controls button, #lookout-controls select { padding:7px 10px; border-radius:5px; font:inherit; cursor:pointer; }
 #lookout-controls button { background:#25494b; color:#fff; border:0; }
 #lookout-controls #lookout-close { color:#162525; background:#f9d38e; }

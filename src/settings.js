@@ -33,7 +33,7 @@ export class Settings {
         if (!Number.isFinite(this.values.exposure) || this.values.exposure < .6 || this.values.exposure > 1.6) {
           this.values.exposure = DEFAULT_SETTINGS.exposure;
         }
-        if (!['auto','performance','balanced','ultra'].includes(this.values.graphics)) this.values.graphics = 'auto';
+        if (!['auto','performance','balanced','ultra','cinematic'].includes(this.values.graphics)) this.values.graphics = 'auto';
       }
     } catch (e) {
       console.warn('settings load failed', e);

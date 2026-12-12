@@ -263,9 +263,10 @@
   </div>
 
   <section id="lookout" aria-label="光影预览" hidden>
-    <div id="lookout-load">正在载入营地…</div>
+    <div id="lookout-load">正在载入地形…</div>
     <div id="lookout-controls">
-      <span>水边营地 · 拖动环视</span>
+      <span>拖动环视</span>
+      <select id="lookout-place" aria-label="预览地点"></select>
       <select id="lookout-time" aria-label="预览时段">
         <option value=".315">清晨</option>
         <option value=".5">正午</option>
@@ -498,6 +499,7 @@
         <label for="set-graphics">光影质量</label>
         <select id="set-graphics">
           <option value="auto">自动 · 桌面优先画质</option>
+          <option value="cinematic">电影级 · 林冠透光与高清水面</option>
           <option value="ultra">极致 · 动态倒影与软阴影</option>
           <option value="balanced">均衡 · 动态阴影</option>
           <option value="performance">流畅 · 基础光照</option>

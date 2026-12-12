@@ -95,15 +95,17 @@ const screen = /* glsl */ `
   }
   void main(){
     vec3 c=quality>0 ? aa() : texture2D(source,st).rgb;
-    if(quality==2) c*=contact();
+    if(quality>=2) c*=contact();
     if(quality>0) {
       vec4 halo=texture2D(glow,st);
-      c+=halo.rgb*.088+halo.a*sunColor*.052;
+      c+=halo.rgb*.057+halo.a*sunColor*.018;
     }
     c=max(vec3(0.),c*exposure);
     // Shoulder roll-off retains color in the sky and highlights on the water.
     vec3 film=(c*(2.51*c+.08))/(c*(2.43*c+.59)+.14);
-    film=mix(film,vec3(brightness(film)),.01);
+    // Preserve midtone separation across the sky and sunlit foliage.
+    film = max(vec3(0.), film*(1.04-.035*film)-.003);
+    film=mix(film,vec3(brightness(film)),.025);
     film*=1.-.16*dot(st-.5,st-.5);
     gl_FragColor=vec4(film,1.);
     #include <colorspace_fragment>
@@ -158,7 +160,7 @@ export class Display {
     u.rangeZ.value.set(camera.near,camera.far);
     u.focal.value=camera.projectionMatrix.elements[5]*source.height*.5;
     u.fluidDepth.value=source.depthTexture;
-    u.exposure.value=brightness*(env.realm.value ? .95 : .98-.26*env.sunFade.value);
+    u.exposure.value=brightness*(env.realm.value ? .89 : 1.18-.46*env.sunFade.value);
     this.draw(this.output,source,null);
   }
 }

@@ -12,6 +12,7 @@ const profiles = {
   performance: { quality: 0, shadows: 0, reflection: 0 },
   balanced:    { quality: 1, shadows: 1024, reflection: 0 },
   ultra:       { quality: 2, shadows: 2048, reflection: 0.55 },
+  cinematic:   { quality: 3, shadows: 4096, reflection: 1 },
 };
 
 function depthTexture(size, compare = false) {
@@ -57,7 +58,12 @@ export class WorldRenderer {
 
   setProfile(choice) {
     const mobile = this.game.touch?.active || matchMedia('(pointer: coarse)').matches;
-    this.preset = Object.hasOwn(profiles,choice) ? choice : mobile || !this.hdr ? 'performance' : 'ultra';
+    const gl = this.renderer.getContext();
+    const canMax = this.hdr && this.renderer.capabilities.maxTextureSize >= 4096 &&
+      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) >= 4096;
+    const preferred = mobile || !this.hdr ? 'performance' : canMax ? 'cinematic' : 'ultra';
+    this.preset = Object.hasOwn(profiles,choice) ? choice : preferred;
+    if (this.preset === 'cinematic' && !canMax) this.preset = 'ultra';
     this.profile = profiles[this.preset];
     env.quality.value = this.profile.quality;
   }
@@ -120,7 +126,7 @@ export class WorldRenderer {
     const {scene, camera, world, settings} = view;
     const r = this.renderer;
     updateEnvironment(view, dt, !!view.cameraFluid);
-    this.sky.visible = !env.realm.value && !env.submerged.value;
+    this.sky.visible = !env.submerged.value;
     this.horizon.update(world,camera.position);
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -132,10 +138,10 @@ export class WorldRenderer {
     let fluids = this.sea.visible;
     for (const chunk of world.chunks.values()) {
       if (chunk.meshGrass) {
-        const range = this.profile.quality===2 ? 49 : 34;
+        const range = this.profile.quality>=2 ? 49 : 34;
         const near = (chunk.cx*16+8-camera.position.x)**2 + (chunk.cz*16+8-camera.position.z)**2 < range**2;
         chunk.meshGrass.visible = near && this.profile.quality>0 && !env.realm.value && !env.submerged.value;
-        chunk.meshGrass.geometry.setDrawRange(0, this.profile.quality===2 ? 168 : 72);
+        chunk.meshGrass.geometry.setDrawRange(0, this.profile.quality>=2 ? 168 : 72);
       }
       if (!fluids && chunk.meshFluid && this.frustum.intersectsObject(chunk.meshFluid)) fluids=true;
     }

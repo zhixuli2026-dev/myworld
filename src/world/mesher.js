@@ -57,6 +57,30 @@ function vertexAO(side1, side2, corner) {
   return [0.45, 0.68, 0.84, 1.0][3 - (side1 + side2 + corner)];
 }
 
+// Render-only foliage. These cards are part of the chunk's existing cutout draw,
+// with stable placements shared by the scene, depth and reflection passes.
+function sprig(buf, id, x,y,z, width,height, angle, lean, sky, lamp, tilt=0) {
+  const {u0,u1,v0,v1}=tileUV('grass_top');
+  const i=buf.pos.length/3;
+  const c=Math.cos(angle), s=Math.sin(angle), dx=c*width*.5,dz=s*width*.5;
+  const tx=x-s*lean,tz=z+c*lean;
+  buf.pos.push(x-dx,y-tilt,z-dz, x+dx,y+tilt,z+dz,
+    tx-dx,y+height-tilt,tz-dz, tx+dx,y+height+tilt,tz+dz);
+  buf.uv.push(u0,v0,u1,v0,u0,v1,u1,v1);
+  for(let j=0;j<4;j++) {
+    buf.surface.push(id,6,0);
+    buf.light.push(sky,lamp);
+    buf.shade.push(j<2 ? .61 : 1);
+  }
+  buf.idx.push(i,i+1,i+2,i+2,i+1,i+3);
+}
+
+function scatter(x,y,z) {
+  let q=(Math.imul(x,0x1f1f1f1f) ^ Math.imul(z,0x79b9) ^ Math.imul(y,0x15ac13));
+  q=Math.imul(q^(q>>>16),0x21f0aaad);
+  return (q^(q>>>15))>>>0;
+}
+
 export class Mesher {
   constructor(world) {
     this.world = world;
@@ -95,6 +119,7 @@ export class Mesher {
 
     const buffer = () => ({ pos: [], uv: [], shade: [], light: [], surface: [], idx: [] });
     const solid = buffer(), fluid = buffer(), cross = buffer(), grass = [];
+    this.plants=cross;
     const data = chunk.data;
     const topY = chunk.topY();
 
@@ -115,7 +140,20 @@ export class Mesher {
           if ((def.name === 'grass' || def.name === 'peat') && y < WORLD_HEIGHT - 1) {
             const above = data[index + 256];
             if ((!above || BLOCKS[above]?.render === 'cross') && chunk.sky[index + 256] > 9) {
-              grass.push(wx+.5, y+1, wz+.5, chunk.blight[index + 256]/15);
+              const lamp=chunk.blight[index + 256]/15, sky=chunk.sky[index+256]/15;
+              grass.push(wx+.5, y+1, wz+.5, lamp);
+              const hash=scatter(wx,wy,wz);
+              const u=(hash&255)/255,v=(hash>>>8&255)/255,r=(hash>>>16&255)/255;
+              const h=.22+r*r*.35, angle=(hash>>>24)*.02455;
+              const fern=r>.74 && hash%3!==0;
+              const id=fern ? layer.fern : layer.grass_blade;
+              const ax=wx+.1+u*.8, az=wz+.1+v*.8;
+              sprig(cross,id,ax,wy+.963,az,h*1.64,h,angle,.09,sky,lamp);
+              sprig(cross,id,ax,wy+.96,az,h*1.38,h*.91,angle+1.57,-.12,sky,lamp);
+              if (!above && (u<.58 || def.name==='peat')) {
+                sprig(cross,layer.grass_blade,wx+.86-u*.72,wy+.97,wz+.86-v*.72,
+                  .65,.21+u*.15,angle+.83,.05,sky,lamp);
+              }
             }
           }
           if (def.name === 'oak_door') {
@@ -193,6 +231,25 @@ export class Mesher {
       buf.idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
       // Small leafy tufts extend the silhouette without affecting collision or raycasts.
       if (!nId && (surface === layer.leaves || surface === layer.pine_needles)) {
+        if (surface===layer.pine_needles && f!==2) {
+          const r=(scatter(wx,wy+f,wz)&255)/255;
+          const a=(f<2?1.57:0)+r*.54-.27;
+          sprig(this.plants,layer.pine_needles,wx+.5+face.dir[0]*.47,wy+.13,
+            wz+.5+face.dir[2]*.47,1.21,.62+r*.45,a,.47*(f===0||f===5?1:-1),
+            (baseLight>>8)/15,(baseLight&255)/15,(r-.5)*.5);
+        }
+        if (surface===layer.leaves) {
+          const seed=scatter(wx,wy+17*f,wz);
+          const r=(seed&255)/255, u=(seed>>>8&255)/255, v=(seed>>>16&255)/255;
+          const a=(seed>>>24)*.02455;
+          const x=wx+.48+face.dir[0]*.62+(u-.5)*.48;
+          const z=wz+.48+face.dir[2]*.62+(v-.5)*.48;
+          const y=wy+face.dir[1]*.55+r*.44-.13;
+          const sky=(baseLight>>8)/15, lamp=(baseLight&255)/15;
+          sprig(this.plants,layer.twig,x,y,z,.99+r*.52,.83+v*.34,a,.34,sky,lamp,.42*(u-.5));
+          if (f!==2 && v>.19) sprig(this.plants,layer.twig,x,y-.21,z,.9+u*.5,.77+r*.3,
+            a+1.62,-.43,sky,lamp,.48*(r-.5));
+        }
         const hash = Math.imul(wx, 73471) ^ Math.imul(wz, 9127) ^ Math.imul(wy, 601) ^ (f * 7873);
         const ox = ((hash & 31) - 15) * .012, oy = (((hash >> 5) & 31) - 15) * .012;
         const push = .06 + ((hash >> 10) & 15)*.009;

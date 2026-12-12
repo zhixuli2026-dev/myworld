@@ -9,19 +9,21 @@ const skyFragment = /* glsl */ `
   // The distant cirrus sheet supplies fine detail while the closer bank is ray marched.
   vec3 distantClouds(vec3 c, vec3 rd) {
     if(!skyReady || rd.y<=0. || rd.y>.76) return c;
-    float u=fract(atan(rd.z,rd.x)*.31831-.69+seconds*.00082);
-    float v=asin(rd.y)*1.34;
-    float edge=smoothstep(0.,.038,min(u,1.-u))*smoothstep(0.,.085,v)*(1.-smoothstep(.90,1.,v));
+    float u=fract(atan(rd.z,rd.x)*.63662-.21+seconds*.00046);
+    float v=asin(rd.y)*1.86;
+    float edge=smoothstep(0.,.03,min(u,1.-u))*smoothstep(0.,.049,v)*(1.-smoothstep(.85,1.,v));
     vec3 photo=texture2D(cloudsFar,vec2(u,v)).rgb;
-    float cloud=smoothstep(.058,.69,photo.r-.29*max(0.,.45-v));
-    float key=smoothstep(.31,1.,photo.r);
-    vec3 value=skyLight*(.38+.78*key)+sunColor*(.018+.63*key*key);
-    return mix(c,value,edge*cloud*(1.-.5*storm));
+    float nearSun=pow(max(0.,dot(rd,sunDir)),20.);
+    float cloud=smoothstep(.092,.60,photo.r-.25*max(0.,.63-v));
+    float key=smoothstep(.43,1.,photo.r);
+    vec3 value=skyLight*(.66+1.05*key) + sunColor*(.03+.67*pow(key,3.)+.13*nearSun*key);
+    value+=skyLight*key*pow(key,8.);
+    return mix(c,max(value,c*(1.-cloud*.46)),edge*cloud*(1.-.66*storm));
   }
   float density(vec3 p) {
     float a = volume(p)*0.54+volume(p*2.08)*0.26+volume(p*4.24)*0.13+volume(p*9.6)*0.07;
     float edge = abs(p.y-0.52);
-    return max(0., (a-0.627+storm*0.26)*4.4-edge*edge*5.);
+    return max(0., (a-0.73+storm*0.34)*4.4-edge*edge*5.);
   }
   // Front-to-back integration through a shallow bank of cumulus with a second
   // optical depth sample towards the sun. World space movement avoids camera-locked clouds.
@@ -30,7 +32,7 @@ const skyFragment = /* glsl */ `
     vec2 drift = (cameraPosition.xz + vec2(seconds*1.6, seconds*0.42))*0.0024;
     vec3 base = vec3(drift.x+3.7,0.,drift.y+15.8)+rd*(travel*1.74);
     base.y = 0.;
-    float steps = quality==2 && !reflecting ? 13. : (quality>0 ? 7. : 4.);
+    float steps = quality>=2 && !reflecting ? 13. : (quality>0 ? 7. : 4.);
     float stepLen = travel*.6/steps;
     vec3 shift=vec3(rd.x*stepLen,1./steps,rd.z*stepLen);
     vec3 p = base+shift*.44;
@@ -51,18 +53,40 @@ const skyFragment = /* glsl */ `
     }
     vec2 q = base.xz*2.1;
     float fine = noise(q+noise(q*1.3))*0.56 + noise(q*2.45)*0.27 + noise(q*6.)*0.17;
-    float cirrus = smoothstep(0.58,0.87,fine) * 0.48;
+    float cirrus = smoothstep(0.58,0.87,fine) * 0.055;
+    vec2 thread=vec2(rd.x*1.4+rd.y*.7,rd.y*9.+rd.z*3.7)*11.;
+    thread.y+=noise(thread*.04)*5.+noise(thread*.15)*.87+seconds*.032;
+    float wisps=.5*noise(thread)+.28*noise(thread*2.2)+.22*noise(thread*5.41);
+    cirrus+=smoothstep(.53,.905,wisps)*smoothstep(.24,.68,rd.y)*.42;
     sky = mix(sky,skyLight+sunColor*0.34,cirrus);
     return mix(sky,sky*trans+sum,smoothstep(0.01,0.19,rd.y));
   }
   void main() {
     vec3 rd=normalize(direction);
+    if(realm!=0){
+      vec3 ray=rd*3.;
+      float a=volume(ray+vec3(0.,0.,seconds*.014));
+      float detail=.54*volume(rd*7.+a)+.30*volume(rd*19.)+.16*volume(rd*50.);
+      if(realm==1) {
+        gl_FragColor=vec4(vec3(.168,.025,.006)*(.3+detail+max(.0,-rd.y)),1.);
+      } else {
+        float veil=exp(-abs(rd.y+.17+rd.x*.39+detail*.38-.28)*6.);
+        float glow=veil*pow(detail*1.36,3.);
+        vec3 aurora=mix(vec3(.27,.052,.52),vec3(.032,.43,.47),smoothstep(.25,.76,a));
+        vec3 space=vec3(.007,.006,.024)+aurora*(glow*.73+.084*detail);
+        vec2 q=vec2(atan(rd.z,rd.x)*122.,asin(rd.y)*122.);
+        vec2 dots=textureLod(noiseMap,(floor(q)+.5)/256.,0.).ba;
+        float stars=step(.987,dots.x)*(1.-smoothstep(.04,.26,length(fract(q)-.5)))*dots.y;
+        gl_FragColor=vec4(space+vec3(.81,.86,1.2)*stars,1.);
+      }
+      return;
+    }
     float mu=dot(rd,sunDir);
     vec3 c=distantClouds(airColor(rd),rd);
     if (rd.y > 0.0) {
       float r=length(rd-sunDir);
-      float disk = 1.-smoothstep(.019,.021,r);
-      c += sunColor*(disk*12.+0.0019/(r*r+0.00077)+0.22*exp(-r*9.));
+      float disk = 1.-smoothstep(.0122,.0136,r);
+      c += sunColor*(disk*(reflecting ? .03 : 22.)+.00045/(r*r+.00037)+.22*exp(-r*13.));
       float night=1.-smoothstep(-0.17,0.06,sunDir.y);
       if (night>0.) {
         float radius=length(rd+sunDir);

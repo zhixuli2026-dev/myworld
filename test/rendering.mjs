@@ -73,6 +73,36 @@ try {
   assert.ok(night.brightness < sunset.brightness && night.contrast>32);
   assert.equal(night.glError,0);
   assert.equal(night.shadow,1);
+  // Staggered decoders must not clobber another material sheet's layers.
+  await page.waitForFunction(()=>{
+    const u=window.__game.graphics.sea.material.uniforms;
+    return u.woodlandReady.value && u.mineralsReady.value && u.detailed.value;
+  });
+  const missing=await page.evaluate(()=>{
+    const {data,depth,width,height}=window.__game.graphics.sea.material.uniforms.albedo.value.image;
+    const empty=[];
+    for(let i=0;i<depth;i++){
+      let nonzero=0;
+      for(let j=0;j<width*height;j+=41) nonzero+=data[(i*width*height+j)*4+3]>.5;
+      if(nonzero<10)empty.push(i);
+    }
+    return empty;
+  });
+  assert.deepEqual(missing,[],'Texture array contains empty layers');
+  await page.selectOption('#lookout-time','.5');
+  const options=await page.locator('#lookout-place option').evaluateAll(nodes=>nodes.map(o=>o.value));
+  assert.ok(options.length>=10);
+  for(const id of [...options.slice(1),'camp']){
+    await page.selectOption('#lookout-place',id);
+    await page.locator('#lookout-load').waitFor({state:'hidden'});
+    const state=await page.evaluate(()=> {
+      const {graphics:g,renderer:r}=window.__game;
+      return [g.sea.material.uniforms.realm.value,r.getContext().getError(),r.info.memory.textures];
+    });
+    assert.equal(state[0],id==='nether'?1:id==='end'?2:0);
+    assert.equal(state[1],0);
+    if(id==='camp')assert.ok(state[2]<=sunset.textures+2);
+  }
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),before);
   assert.equal(await page.evaluate(()=>window.__game.running),false);
@@ -85,24 +115,27 @@ try {
   assert.equal(await page.locator('#hud').isVisible(),true);
   await page.evaluate(()=>window.__game.ui.openSettings());
   const usage=[];
-  for(const preset of ['performance','balanced','ultra','performance','balanced','ultra']){
+  const tiers=['performance','balanced','ultra'];
+  if(sunset.preset==='cinematic') tiers.push('cinematic');
+  for(const preset of [...tiers,...tiers]){
     await page.selectOption('#set-graphics',preset);
     const state=await page.evaluate(()=>{
       const {graphics:g,renderer}=window.__game;
       return [g.preset,g.depth.width,g.mirror.width,renderer.info.memory.textures,renderer.getContext().getError()];
     });
     assert.equal(state[0],preset);
-    assert.equal(state[1],{performance:1,balanced:1024,ultra:2048}[preset]);
-    if (preset!=='ultra') assert.equal(state[2],1);
+    assert.equal(state[1],{performance:1,balanced:1024,ultra:2048,cinematic:4096}[preset]);
+    if (['performance','balanced'].includes(preset)) assert.equal(state[2],1);
+    if (preset==='cinematic') assert.equal(state[2],sunset.size[0]);
     assert.equal(state[4],0);
     usage.push(state[3]);
   }
-  assert.ok(usage.at(-1)<=usage[2]+1, 'Repeated quality changes must not leak render targets');
+  assert.ok(usage.at(-1)<=usage[tiers.length-1]+1, 'Repeated quality changes must not leak render targets');
   await page.locator('#set-exposure').fill('1.2');
   assert.equal(await page.locator('#val-exposure').innerText(),'120%');
   assert.deepEqual(errors.get(),[]);
   assert.deepEqual(warnings,[]);
-  console.log('✅ 光影预览日夜、退出预览、隐藏界面、三档画质、纹理数量和曝光通过');
+  console.log('✅ 多场景预览、日夜、材质完整性、退出预览、隐藏界面、画质切换、纹理数量和曝光通过');
 } finally {
   await browser.close();
   await server.close();

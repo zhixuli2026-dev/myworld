@@ -19,6 +19,7 @@ function noiseMap() {
 
 export const env = {
   noiseMap: { value: noiseMap() },
+  observer: { value: new THREE.Vector3() },
   sunDir: { value: new THREE.Vector3() },
   sunColor: { value: new THREE.Color() },
   skyLight: { value: new THREE.Color() },
@@ -49,13 +50,17 @@ function blend(key, a, b, t, sunset, orange) {
 
 // Radiance is linear until the display pass. Daylight used by gameplay stays independent.
 export function updateEnvironment(game, dt, underwater) {
+  env.observer.value.copy(game.camera.position);
   const day = game.daynight, time = day.time;
   const angle = (time - 0.25) * Math.PI * 2;
-  const dir = env.sunDir.value.set(Math.cos(angle), Math.sin(angle) * 0.65, -Math.sin(angle) * 0.70 - 0.08).normalize();
+  const elevation=Math.sin(angle);
+  const lowSun=1.-smooth(Math.abs(elevation),.36,.78);
+  const dir = env.sunDir.value.set(Math.cos(angle), elevation*(.72-lowSun*.435),
+    -elevation * 0.70 - 0.08).normalize();
   const h = dir.y;
   const dayMix = smooth(h, -0.14, 0.42);
   const sunset = (1 - smooth(h, 0.04, 0.55)) * smooth(h, -0.21, 0.02);
-  const low = smooth(h, -0.065, 0.145);
+  const low = smooth(h, -0.065, 0.083);
   const realm = game.world.name === 'nether' ? 1 : game.world.name === 'end' ? 2 : 0;
   env.realm.value = realm;
   env.submerged.value = underwater;
@@ -64,22 +69,24 @@ export function updateEnvironment(game, dt, underwater) {
   const intensity = item === 'torch' ? 2.8 : item === 'survey_lantern' ? 4 : 0;
   env.heldLight.value = underwater ? 0 : intensity;
   const weather = game.frontierSky?.kind;
-  const target = weather === 'rain' ? 0.91 : weather === 'snow' ? 0.82 : weather === 'fog' ? 0.7 : 0;
+  const target = weather === 'rain' ? 0.76 : weather === 'snow' ? 0.68 : weather === 'fog' ? 0.71 : 0;
   const fade = 1 - Math.exp(-dt * 1.1);
   env.storm.value = realm ? 0 : THREE.MathUtils.lerp(env.storm.value, target, fade);
   env.wetness.value = realm ? 0 : THREE.MathUtils.lerp(env.wetness.value, weather === 'rain' ? 1 : 0, fade * 0.38);
   const cloud = env.storm.value;
   env.sunFade.value = realm ? 0 : low * (1 - cloud);
   env.dusk.value = sunset * (1 - cloud);
-  blend('horizon', [0.027,0.05,0.12], [0.44,0.71,1.03], dayMix, [.83,.57,.41], sunset * 0.5);
-  blend('zenith', [0.002,0.005,0.018], [0.032,0.17,0.56], dayMix, [0.045,0.153,0.415], sunset * 0.7);
-  blend('skyLight', [0.035,0.063,0.14], [0.37,0.53,0.77], dayMix, [0.39,0.355,0.425], sunset * 0.89);
-  blend('sunColor', [0,0,0], [2.25,2.03,1.68], low, [3.83,1.67,0.5], sunset * low);
+  blend('horizon', [0.052,0.102,0.211], [0.51,0.81,1.23], dayMix, [1.19,.65,.369], sunset * 0.76);
+  blend('zenith', [0.004,0.010,0.036], [0.014,0.161,0.55], dayMix, [0.009,0.065,0.211], sunset * 0.65);
+  blend('skyLight', [0.095,0.155,0.295], [0.37,0.53,0.77], dayMix, [0.34,0.39,0.51], sunset * 0.94);
+  blend('sunColor', [0,0,0], [2.25,2.03,1.68], low, [4.6,2.32,0.74], sunset * low);
   env.sunColor.value.multiplyScalar(1 - cloud * 0.99);
   for (const key of ['zenith','horizon','skyLight']) {
     const c = env[key].value;
     const lum = (c.r + c.g + c.b) * 0.25;
-    c.lerp(grey.setRGB(lum * 0.84, lum, lum * 1.11), cloud);
+    c.lerp(grey.setRGB(lum * .74, lum * .86, lum * .97), cloud);
+    if (key==='horizon') c.multiplyScalar(1.-cloud*.56);
+    if (key==='zenith') c.multiplyScalar(1.-cloud*.34);
   }
   if (!realm) {
     day.sun.position.copy(dir);
@@ -115,13 +122,15 @@ export const atmosphere = /* glsl */ `
   vec3 airColor(vec3 ray) {
     float toward = max(dot(ray,sunDir),0.);
     float up = clamp(ray.y,0.,1.);
-    vec3 sky = mix(zenith,horizon,exp(-6.15*up));
-    sky += vec3(1.0,0.49,0.16)*dusk*pow(toward,16.)*exp(-5.4*up)*1.24;
-    sky += sunColor*0.016*pow(toward,16.);
+    vec3 sky = mix(zenith,horizon,exp(-9.8*up));
+    vec3 mid = vec3(.033,.159,.411)*sunFade;
+    sky += mid*(1.-storm)*smoothstep(.032,.24,up)*(1.-smoothstep(.22,.66,up));
+    sky += vec3(1.0,0.49,0.16)*dusk*pow(toward,21.)*exp(-9.2*up)*1.64;
+    sky += sunColor*0.008*pow(toward,48.);
     return sky;
   }
   vec3 openSea(vec3 rd) {
-    float path=pow(max(0.,dot(normalize(vec3(rd.x,-rd.y,rd.z)),sunDir)),135.);
+    float path=pow(max(0.,dot(normalize(vec3(rd.x,-rd.y,rd.z)),sunDir)),505.);
     float overcast=storm*(.68-.46*smoothstep(.0,.42,-rd.y));
     return mix(vec3(.06,.21,.33)*skyLight,airColor(rd),.26+overcast)+sunColor*path*.27;
   }
@@ -131,10 +140,16 @@ export const atmosphere = /* glsl */ `
       return mix(c,fog,amount);
     }
     float d = distanceToEye/max(1.,farFog);
-    float haze = 1.-exp(-d*(0.085+1.25*storm)*outside);
+    float haze = 1.-exp(-d*(0.068+.54*storm)*outside);
     vec3 air = airColor(ray);
     vec3 result = mix(c, air, haze);
-    float farFade=smoothstep(0.61,0.94,d);
+    float farFade=smoothstep(.64,.98,d);
+    if (quality>0) {
+      float cloud=smoothstep(.34,.89,storm);
+      vec3 distant=mix(vec3(.096,.169,.215)*skyLight,air,.088);
+      air=mix(distant,air,cloud);
+      farFade*=mix(.82,.91,cloud)*outside;
+    }
     if(quality==0 && ray.y<0. && cameraPosition.y>seaHeight) {
       air=mix(air,openSea(ray),smoothstep(0.,.008,-ray.y));
     }
