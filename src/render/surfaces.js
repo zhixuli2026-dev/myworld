@@ -17,6 +17,7 @@ const minerals = [
   'snow','soul_sand','furnace_front','crafting_side',
 ];
 const extras = ['grass_side', 'water', 'lava', 'survey_beacon', 'torch', 'redstone_torch', 'furnace_front_lit', 'furnace_side'];
+extras.push('glacier','lake_ice','frost_lamp');
 export const layer = Object.fromEntries([...sheet, ...vegetation, ...woodland, ...minerals, ...extras].map((name, i) => [name, i + 1]));
 layer.purpur_pillar_side = layer.purpur_block;
 layer.mossy_cobblestone = layer.fieldstone;

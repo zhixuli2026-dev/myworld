@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../noise.js';
 import { SEA_LEVEL } from '../world/chunk.js';
+import { distToBasin } from '../world/glacier.js';
 
 function noiseMap() {
   const r = mulberry32(43);
@@ -32,6 +33,8 @@ export const env = {
   wetness: { value: 0 },
   seconds: { value: 0 },
   realm: { value: 0 },
+  polar: { value: 0 },
+  blizzard: { value: 0 },
   submerged: { value: false },
   reflecting: { value: false },
   quality: { value: 2 },
@@ -63,13 +66,17 @@ export function updateEnvironment(game, dt, underwater) {
   const low = smooth(h, -0.065, 0.083);
   const realm = game.world.name === 'nether' ? 1 : game.world.name === 'end' ? 2 : 0;
   env.realm.value = realm;
+  const eye=game.camera.position;
+  env.polar.value=game.world.gen.glacier ? 1-smooth(distToBasin(eye.x,eye.z),64,132) : 0;
   env.submerged.value = underwater;
   env.seconds.value += dt;
   const item = game.inventory?.selectedStack?.key;
   const intensity = item === 'torch' ? 2.8 : item === 'survey_lantern' ? 4 : 0;
   env.heldLight.value = underwater ? 0 : intensity;
   const weather = game.frontierSky?.kind;
-  const target = weather === 'rain' ? 0.76 : weather === 'snow' ? 0.68 : weather === 'fog' ? 0.71 : 0;
+  const storm=game.iceTrial?.storm ?? game.iceStorm;
+  const blizzard=env.blizzard.value=realm || underwater ? 0 : storm?.strength??0;
+  const target = Math.max(blizzard*.85,weather === 'rain' ? 0.76 : weather === 'snow' ? 0.68 : weather === 'fog' ? 0.71 : 0);
   const fade = 1 - Math.exp(-dt * 1.1);
   env.storm.value = realm ? 0 : THREE.MathUtils.lerp(env.storm.value, target, fade);
   env.wetness.value = realm ? 0 : THREE.MathUtils.lerp(env.wetness.value, weather === 'rain' ? 1 : 0, fade * 0.38);
@@ -80,6 +87,12 @@ export function updateEnvironment(game, dt, underwater) {
   blend('zenith', [0.004,0.010,0.036], [0.014,0.161,0.55], dayMix, [0.009,0.065,0.211], sunset * 0.65);
   blend('skyLight', [0.095,0.155,0.295], [0.37,0.53,0.77], dayMix, [0.34,0.39,0.51], sunset * 0.94);
   blend('sunColor', [0,0,0], [2.25,2.03,1.68], low, [4.6,2.32,0.74], sunset * low);
+  if(env.polar.value>0) {
+    const polar=env.polar.value;
+    env.zenith.value.lerp(from.setRGB(.003,.010,.052),polar*(1-dayMix));
+    env.horizon.value.lerp(from.setRGB(.03,.112,.211),polar*(1-dayMix));
+    env.skyLight.value.lerp(from.setRGB(.112,.216,.402),polar*(1-dayMix));
+  }
   env.sunColor.value.multiplyScalar(1 - cloud * 0.99);
   for (const key of ['zenith','horizon','skyLight']) {
     const c = env[key].value;
@@ -87,6 +100,11 @@ export function updateEnvironment(game, dt, underwater) {
     c.lerp(grey.setRGB(lum * .74, lum * .86, lum * .97), cloud);
     if (key==='horizon') c.multiplyScalar(1.-cloud*.56);
     if (key==='zenith') c.multiplyScalar(1.-cloud*.34);
+  }
+  if(blizzard>0){
+    env.skyLight.value.lerp(from.setRGB(.105,.228,.378).multiplyScalar(1+dayMix),blizzard*.83);
+    env.horizon.value.lerp(from.setRGB(.095,.217,.318).multiplyScalar(1+dayMix),blizzard*.8);
+    env.zenith.value.lerp(from.setRGB(.006,.019,.051),blizzard*.77);
   }
   if (!realm) {
     day.sun.position.copy(dir);
@@ -96,14 +114,17 @@ export function updateEnvironment(game, dt, underwater) {
     day.ambient.color.copy(env.skyLight.value);
     if (!underwater) {
       game.scene.fog.color.copy(env.horizon.value);
-      game.world.setFog(game.scene.fog.near, game.scene.fog.far, game.scene.fog.color);
+      const distance=THREE.MathUtils.lerp(game.scene.fog.far,Math.min(game.scene.fog.far,49),blizzard);
+      const near=blizzard>0?Math.min(game.scene.fog.near,distance*.55):game.scene.fog.near;
+      game.world.setFog(near,distance,game.scene.fog.color);
     }
   }
 }
 
 export const atmosphere = /* glsl */ `
   uniform vec3 sunDir, sunColor, skyLight, horizon, zenith;
-  uniform float sunFade, dusk, storm, seconds, seaHeight, wetness, heldLight;
+  uniform float sunFade, dusk, storm, seconds, seaHeight, wetness, heldLight, polar;
+  uniform float blizzard;
   uniform int realm, quality;
   uniform bool submerged, reflecting;
   uniform sampler2D noiseMap;

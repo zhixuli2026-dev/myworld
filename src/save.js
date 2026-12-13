@@ -55,6 +55,7 @@ export function buildSaveData(dimManager, player, inventory, redstoneMap, dayTim
     daily: game?.daily?.serialize(),
     worldEvents: game?.worldEvents?.serialize(),
     realmTrials: game?.realmTrials?.state,
+    iceRace: game?.iceTrial?.serialize(),
     time: dayTime,
     player: {
       pos: [player.pos.x, player.pos.y, player.pos.z],

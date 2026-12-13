@@ -341,6 +341,9 @@ reg('realm_cache', { name: 'realm_cache', cn: '巡路员补给柜', tex: 'camp_l
 reg('realm_shortcut', { name: 'realm_shortcut', cn: '高处检修控制器', tex: 'sluice_valve', hardness: Infinity, drops: null, luminance: 7 });
 reg('silk_rope', { name: 'silk_rope', cn: '翼丝攀降索', tex: 'ladder', render: 'cross', solid: false, opaque: false, transparent: true, hardness: 0.4 });
 reg('heatway', { name: 'heatway', cn: '暮岩踏板', tex: 'ochre_rock', tool: 'pickaxe', hardness: 2.4 });
+reg('glacier', { name: 'glacier', cn: '蓝冰柱', tex: 'glacier', tool: 'pickaxe', hardness: 1.3 });
+reg('lake_ice', { name: 'lake_ice', cn: '镜湖冰', tex: 'lake_ice', tool: 'pickaxe', hardness: 1 });
+reg('frost_lamp', { name: 'frost_lamp', cn: '冰晶灯', tex: 'frost_lamp', luminance: 13, hardness: 1.2 });
 
 export function getEnchLevel(stack, id) {
   if (!stack?.ench?.length) return 0;

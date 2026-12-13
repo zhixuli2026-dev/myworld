@@ -43,6 +43,8 @@ import { captureAnimals, captureEndBattle, ensureEndBattle, protectAnimal, resto
 import { DailyRun } from './daily-run.js';
 import { clearSight } from './fauna.js';
 import { SiteSurveys } from './site-surveys.js';
+import { IceTrial } from './ice-trial.js';
+import { ICE_SLOT, ICE_SEED } from './world/glacier.js';
 
 const $ = (id) => document.getElementById(id);
 const INTERACTION_LABELS = new Map([
@@ -249,6 +251,13 @@ class Game {
     $('btn-settings-title').onclick = () => this.ui.openSettings();
     $('btn-copy-seed').onclick = () => this.copySeed();
     $('btn-daily').onclick = () => this.startDailyChallenge();
+    $('btn-ice').onclick = () => this.start(false,{slot:ICE_SLOT,seed:ICE_SEED,mode:'building'});
+    loadGame(ICE_SLOT).then(save=>{
+      if(!save)return;
+      const hard=save.iceRace?.hard;
+      const best=hard?save.iceRace.stormRace?.best:save.iceRace?.best;
+      $('ice-title').textContent=Number.isFinite(best)?(hard?'冰刺雨':'追光')+' · 最佳 '+best.toFixed(2)+' 秒':'继续冰原 · 独立存档';
+    });
     $('btn-daily-retry').onclick = () => this.startDailyChallenge(true);
     const dailySeed = this.getDailySeed();
     loadGame(`daily-${dailySeed}`).then((save) => {
@@ -300,6 +309,7 @@ class Game {
     this.realmTrials.restore(save?.realmTrials);
     this.fieldwork = new Fieldwork(this, save?.fieldwork);
     this.siteSurveys = new SiteSurveys(this, save?.siteSurveys);
+    this.iceTrial = new IceTrial(this,save?.iceRace);
     this.daily = /^daily-\d+$/.test(slot) ? new DailyRun(this, Number(slot.slice(6)), save?.daily, retry ? previous.daily : null) : null;
 
     // 恢复已保存维度（主世界/下界）的方块 diff、红石状态与方块实体
@@ -380,6 +390,7 @@ class Game {
       this.inventory.add('torch', this.mode === 'expedition' ? 4 : 8);
       this.inventory.add('apple', this.mode === 'expedition' ? 1 : 3);
       if (this.daily) this.daily.start();
+      else if (slot===ICE_SLOT) this.iceTrial.launch();
       else {
         const { x, z } = world.gen.spawnNear(8, 8);
         world.preload(x, z, null, 1);
@@ -405,6 +416,7 @@ class Game {
       this.audio.hurt();
     };
     this.player.onDeath = (cause) => {
+      this.iceTrial.hide();
       this.daily?.death();
       this.journeyPlay.cancelGuard();
       this.fieldwork.noteDeath();
@@ -428,7 +440,7 @@ class Game {
     $('seed-value').textContent = seed;
 
     // 首次进入显示欢迎界面（headless/自动化测试自动跳过）
-    if (!save && !this.tutorial.isWelcomeSeen()) {
+    if (!save && slot!==ICE_SLOT && !this.tutorial.isWelcomeSeen()) {
       const overlay = $('tutorial-welcome');
       overlay.style.display = 'flex';
       document.exitPointerLock?.();
@@ -538,6 +550,14 @@ class Game {
       }
       if (!inPanel && !this.controlsPaused) this.player.keys[e.code] = true;
       if (e.repeat) return;
+      if(!inPanel && !this.controlsPaused && e.code==='KeyH' && !e.ctrlKey && !e.metaKey && this.iceTrial.visible){
+        this.iceTrial.toggleMode();
+        return;
+      }
+      if(!inPanel && !this.controlsPaused && e.code==='KeyR' && !e.ctrlKey && !e.metaKey && this.iceTrial.visible){
+        this.iceTrial.restart();
+        return;
+      }
       if (!inPanel && (e.code === 'F1' || e.code === 'F2')) {
         e.preventDefault();
         if (e.code === 'F1') document.body.classList.toggle('hide-hud');
@@ -629,7 +649,7 @@ class Game {
     });
   }
 
-  async save() {
+  async save(silent=false) {
     this.ui.syncOpenChest();
     const revision = this.saveRevision;
     const time = this.daynight.time;
@@ -640,7 +660,7 @@ class Game {
         this.lastSavedWorldTime = time;
       }
       if (res.warning === 'large') this.ui.toast('存档较大，已保存到浏览器数据库');
-      else this.ui.toast('已保存');
+      else if(!silent)this.ui.toast('已保存');
     } else {
       this.saveDirty = true;
       this.ui.toast('存档失败：' + (res.error || '未知错误'));
@@ -796,6 +816,7 @@ class Game {
     this.player.lastSafeGround = null;
     this.daynight.world = world;
     this.frontierSky?.hide();
+    this.iceTrial.hide();
     this.siteSurveys.tick();
     this.settings.apply(this);
     for (const mob of this.mobs) { this.scene.remove(mob.group); disposeObject3D(mob.group); }
@@ -1839,6 +1860,7 @@ class Game {
 
     // 世界区块流
     this.world.update(this.player.pos.x, this.player.pos.z);
+    this.iceTrial.tick(dt);
     this.expeditionUI.tick(dt);
     this.fishing.update(dt);
     this.journeyPlay.tick(dt);
@@ -2128,7 +2150,7 @@ class Game {
     this._tutorialAcc += dt;
     if (this._tutorialAcc >= 0.5) {
       this._tutorialAcc = 0;
-      this.tutorialUpdate(dt);
+      if(!this.iceTrial.visible)this.tutorialUpdate(dt);
       this.updateObjectiveStrip();
     }
 
@@ -2156,7 +2178,16 @@ class Game {
     }
 
     const renderStart = performance.now();
-    this.graphics.render(dt);
+    const shake=this.iceTrial.cameraShake();
+    if(shake){
+      // Offset only the displayed view, never the aim or collision model.
+      const rotation=this.camera.rotation;
+      const x=rotation.x,z=rotation.z;
+      rotation.x+=shake.pitch;
+      rotation.z+=shake.roll;
+      try { this.graphics.render(dt); }
+      finally { rotation.x=x;rotation.z=z;this.camera.updateMatrixWorld(); }
+    } else this.graphics.render(dt);
     this.frameStats.render = performance.now() - renderStart;
     this.frameStats.total = performance.now() - frameStart;
   }

@@ -7,6 +7,32 @@ const skyFragment = /* glsl */ `
   uniform sampler2D cloudsFar;
   uniform bool skyReady;
   uniform vec3 waterHaze;
+  // Folded auroral curtains. Each ribbon has a low green edge, striations
+  // running towards the zenith and a diffuse violet upper fringe.
+  vec3 aurora(vec3 ray){
+    float angle=atan(ray.x,-ray.z);
+    float elevation=asin(clamp(ray.y,-1.,1.));
+    float time=seconds*.061;
+    vec3 sum=vec3(0.);
+    for(int i=0;i<3;i++){
+      float k=float(i);
+      float x=angle+1.84*k+time*.065;
+      float bend=.115*sin(3.*x-time*.39)+.078*cos(5.*x+time*.36)+.038*sin(11.*x-.4*time);
+      float h=.21+.12*k+bend;
+      float field=elevation-h;
+      vec2 p=vec2(sin(x),cos(x))*(13.+k*4.);
+      float fine=noise(p*7.+vec2(time,2.4*k));
+      float broad=noise(p*.28+time*.3);
+      float y=field+.033*(noise(p+time*.16)-.5)+.01*fine;
+      float veil=smoothstep(-.028,.031,y)*exp(-max(0.,y)*9.4);
+      float edge=exp(-abs(y)*44.);
+      float bands=.24+.71*fine+.29*noise(p*18.-time*.21);
+      vec3 green=mix(vec3(.025,.98,.48),vec3(.035,.56,.87),k*.44);
+      vec3 c=mix(green,vec3(.63,.102,.77),smoothstep(.05,.27,y));
+      sum+=c*(veil*bands+.18*edge)*(.12+broad*broad)*(.86-.17*k);
+    }
+    return sum*smoothstep(.035,.18,elevation)*(1.-smoothstep(.70,1.27,elevation));
+  }
   // The distant cirrus sheet supplies fine detail while the closer bank is ray marched.
   vec3 distantClouds(vec3 c, vec3 rd) {
     if(!skyReady || rd.y<=0. || rd.y>.76) return c;
@@ -22,7 +48,7 @@ const skyFragment = /* glsl */ `
     float silver=smoothstep(.56,.96,key)*(.33+.67*nearSun);
     value*=mix(vec3(.61,.64,.74),vec3(1.14,1.04,.94),key);
     value+=sunColor*silver*.27;
-    return mix(c,max(value,c*(1.-cloud*.53)),edge*cloud*(1.-.66*storm));
+    return mix(c,max(value,c*(1.-cloud*.53)),edge*cloud*(1.-.66*storm)*(1.-.94*polar*(1.-sunFade)));
   }
   float density(vec3 p) {
     float a = volume(p)*0.54+volume(p*2.08)*0.26+volume(p*4.24)*0.13+volume(p*9.6)*0.07;
@@ -34,6 +60,7 @@ const skyFragment = /* glsl */ `
   vec3 clouds(vec3 sky, vec3 rd, float mu) {
     float travel = inversesqrt(rd.y*rd.y+.026);
     vec2 drift = (cameraPosition.xz + vec2(seconds*1.6, seconds*0.42))*0.0024;
+    drift+=blizzard*vec2(.28,.11)*sin(seconds*.18);
     vec3 base = vec3(drift.x+3.7,0.,drift.y+15.8)+rd*(travel*1.74);
     base.y = 0.;
     float steps = quality>=2 && !reflecting ? 13. : (quality>0 ? 7. : 4.);
@@ -49,6 +76,7 @@ const skyFragment = /* glsl */ `
       if(rho>0.01){
         float lit = exp(-4.0*density(p+sunDir*0.23));
         vec3 light = skyLight*(0.59+0.62*p.y) + sunColor*(0.06+0.54*lit+glow*0.08);
+        light*=mix(vec3(1.),vec3(.61,.78,.96)*(.45+lit*.73),blizzard);
         float a = 1.-exp(-rho*stepLen*5.2);
         sum += trans*light*a;
         trans *= 1.-a;
@@ -104,7 +132,11 @@ const skyFragment = /* glsl */ `
         float moon=(1.-smoothstep(.022,.023,radius))*(0.83+0.33*noise(rd.xz*470.));
         c+=vec3(0.70,0.82,1.)*night*(moon*2.0+0.2*exp(-radius*27.)+stars*1.6);
       }
-      if (rd.y>0.016) c = clouds(c,rd,mu);
+      if(polar>.001 && rd.y>.025) {
+        float intensity=1.-smoothstep(-.13,.18,sunDir.y);
+        c+=aurora(rd)*polar*intensity*(1.-storm*.88+blizzard*.44);
+      }
+      if (rd.y>0.016) c = mix(clouds(c,rd,mu),c,polar*night*.92*(1.-storm+blizzard*.18));
     }
     if (!reflecting && cameraPosition.y>seaHeight && rd.y<0.) {
       c=mix(c,openSea(rd),smoothstep(0.,.008,-rd.y));

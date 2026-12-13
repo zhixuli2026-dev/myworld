@@ -5,6 +5,7 @@ const DROPS = 360;
 const wrap = (value, size) => ((value % size) + size) % size;
 
 export function weatherKind(biome, moisture, phase) {
+  if (biome === 'glacier') return moisture>.44 ? 'snow' : 'clear';
   if (biome === 'taiga' || biome === 'summit') return moisture > 0.07 ? 'snow' : 'clear';
   const humid = ['marsh', 'river', 'shore', 'ocean'].includes(biome);
   const dry = biome === 'dunes' || biome === 'badlands';

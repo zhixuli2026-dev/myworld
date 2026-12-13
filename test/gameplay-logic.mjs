@@ -12,12 +12,18 @@ import { channel, mechanisms, realmSite } from '../src/world/realm-sites.js';
 
 const generator = new FrontierGen(12345);
 const v2 = new FrontierGen(12345, 2);
+const v3 = new FrontierGen(12345, 3);
 const structures = {};
 for (let z = -5; z <= 5; z++) for (let x = -5; x <= 5; x++) {
   const site = generator.siteInRegion(x, z);
   structures[`${site.type}/${site.layout}`] ??= site;
   const old = v2.siteInRegion(x, z);
-  assert.deepEqual(landmarkPoints(site), landmarkPoints(old));
+  const previous=v3.siteInRegion(x,z);
+  assert.deepEqual(landmarkPoints(previous), landmarkPoints(old));
+  // Only the four regions touching the new basin move their landmarks.
+  if((x===-1 || x===0) && (z===-3 || z===-2)) {
+    assert(Math.hypot(site.x,site.z+256)>=116);
+  } else assert.deepEqual(site,previous);
   assert.equal(old.layout, undefined);
 }
 

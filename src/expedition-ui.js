@@ -1,5 +1,6 @@
 import { B, getDef } from './blocks.js';
 import { BIOMES, SITES } from './world/frontier.js';
+import { START, FROST_Z } from './world/glacier.js';
 import { SEA_LEVEL } from './world/chunk.js';
 import { EXPEDITIONS, WAYFARER_TRADES, siteName } from './expedition.js';
 import { BEARINGS } from './journey.js';
@@ -847,6 +848,20 @@ export class ExpeditionUI {
         this.expedition.visited.has(site.id) ? '#b2f3c7' : point.approximate ? '#a4b092' : '#faf2dc', target === site.id ? 13 : 9);
     }
     mark(spawn.x, spawn.z, '#b9d9ff', 10);
+    if(gen.glacier){
+      const x=START.x,z=FROST_Z+START.z;
+      const [px,pz]=project(x,z);
+      if(px>=0 && px<=width && pz>=0 && pz<=height){
+        mark(x,z,'#69e4ff',11);
+        ctx.save();
+        ctx.font='bold 13px sans-serif';
+        ctx.lineWidth=3;ctx.strokeStyle='#0c2b46';ctx.fillStyle='#bbfaff';
+        const anchor=Math.max(4,Math.min(width-103,px+10));
+        ctx.strokeText('冰刺之地 · 起点',anchor,pz+5);
+        ctx.fillText('冰刺之地 · 起点',anchor,pz+5);
+        ctx.restore();
+      }
+    }
     if (field.project) {
       const camp = this.expedition.site(field.project.camp);
       ctx.strokeStyle = field.project.done ? '#e2f69c' : '#f3b67d';

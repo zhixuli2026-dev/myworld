@@ -3,14 +3,16 @@ import { mulberry32, SimplexNoise } from '../noise.js';
 import { CHUNK_SIZE, SEA_LEVEL, WORLD_HEIGHT } from './chunk.js';
 import { WorldGen } from './worldgen.js';
 import { harborWreck, placeSiteFeature } from './frontier-sites.js';
+import { Glacier, FROST_Z, distToBasin } from './glacier.js';
 
-export const FRONTIER_VERSION = 3;
+export const FRONTIER_VERSION = 4;
 export const REGION_SIZE = 128;
 export const BIOMES = {
   meadow: { name: '花原', color: '#8b9e52', surface: 'grass' },
   forest: { name: '阔叶林', color: '#4c7646', surface: 'grass' },
   taiga: { name: '雪松林', color: '#b4c8c1', surface: 'snow' },
   summit: { name: '霜脊高地', color: '#e5e6d6', surface: 'snow' },
+  glacier: { name: '冰刺之地', color: '#78cbe1', surface: 'snow' },
   badlands: { name: '赤岩台地', color: '#b76d43', surface: 'terracotta' },
   dunes: { name: '流沙丘', color: '#cbbb7f', surface: 'sand' },
   marsh: { name: '芦苇湿地', color: '#64744c', surface: 'peat' },
@@ -41,6 +43,7 @@ export class FrontierGen extends WorldGen {
     this.rivers = new SimplexNoise(seed + 31);
     this.terrainWarp = new SimplexNoise(seed + 32);
     this.sites = new Map();
+    if(version>=4)this.glacier=new Glacier(seed);
   }
 
   terrainAt(x, z) {
@@ -71,6 +74,9 @@ export class FrontierGen extends WorldGen {
     else if (warm < -0.23) biome = 'taiga';
     else if (warm > 0.23 && wet < -0.02) biome = relief > 8 || height > 77 ? 'badlands' : 'dunes';
     else biome = wet > 0.06 ? 'forest' : 'meadow';
+    if(this.glacier && Math.abs(x)<150 && Math.abs(z-FROST_Z)<150) {
+      return this.glacier.terrain(x,z,height,biome,detail,ridge);
+    }
     return { height, biome };
   }
 
@@ -103,6 +109,7 @@ export class FrontierGen extends WorldGen {
       const spot = (start + i * 7) % 36;
       const x = rx * REGION_SIZE + 24 + (spot % 6) * CHUNK_SIZE;
       const z = rz * REGION_SIZE + 24 + Math.floor(spot / 6) * CHUNK_SIZE;
+      if(this.glacier && distToBasin(x,z)<116)continue;
       const { height, biome } = this.terrainAt(x, z);
       const grade = Math.abs(this.heightAt(x + 4, z - 4) - height);
       let score = rand() * 6 - grade * 1.2;
@@ -152,9 +159,10 @@ export class FrontierGen extends WorldGen {
     for (let z = 0; z < CHUNK_SIZE; z++) {
       for (let x = 0; x < CHUNK_SIZE; x++) {
         const wx = bx + x, wz = bz + z;
-        const { height, biome } = this.terrainAt(wx, wz);
-        const surface = B[BIOMES[biome].surface];
-        const soft = surface === B.grass || surface === B.snow ? B.dirt : surface;
+        const { height, biome, lake } = this.terrainAt(wx, wz);
+        const surface = lake ? B.lake_ice : B[BIOMES[biome].surface];
+        const soft = biome === 'glacier' ? B.glacier :
+          surface === B.grass || surface === B.snow ? B.dirt : surface;
         for (let y = 0; y <= height; y++) {
           let id = B.stone;
           if (y === 0 || (y < 3 && rand() < 0.45)) id = B.bedrock;
@@ -189,6 +197,8 @@ export class FrontierGen extends WorldGen {
         this.growAt(ax, az, write);
       }
     }
+    if(this.glacier && Math.abs(bx+8)<126 && Math.abs(bz+8-FROST_Z)<126)
+      this.glacier.decorate(bx,bz,write,this);
     const site = this.landmarkForChunk(chunk.cx, chunk.cz);
     if (site) {
       chunk.landmark = site;

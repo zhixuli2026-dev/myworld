@@ -3,6 +3,9 @@ import { DayNight } from '../daynight.js';
 import { DimensionManager } from '../dimension.js';
 import { FRONTIER_VERSION } from '../world/frontier.js';
 import { env } from './environment.js';
+import { ICE_SEED,FROST_Z } from '../world/glacier.js';
+import { IceStorm } from '../ice-storm.js';
+import { IceStormView } from './ice-storm.js';
 
 const $ = id => document.getElementById(id);
 
@@ -10,6 +13,10 @@ const $ = id => document.getElementById(id);
 // are shared with the game. The preview owns no player slot or save timers.
 const places = {
   camp: ['水边营地',20260721,30.5,66.12,37.5,.78,-.10],
+  glacier: ['冰刺之地',ICE_SEED,.5,65.12,FROST_Z+48.5,0,.19],
+  blizzard: ['冰刺之地 · 冰刺暴风雪',ICE_SEED,.5,64.9,FROST_Z+48.5,0,.19],
+  spires: ['冰刺之地 · 冰川俯瞰',ICE_SEED,-21.5,95,FROST_Z+57,-.36,-.28],
+  vault: ['冰刺之地 · 冰下秘窟',ICE_SEED,-27.5,55.62,FROST_Z+40.5,Math.PI/2,-.16],
   meadow: ['花原山谷',42,0,80.62,0,.12,-.18],
   forest: ['林间山脊',1729,-77,92.62,-77,.31,-.22],
   shoreline: ['沙砾海岸',1729,88,68.62,88,.47,-.18],
@@ -66,6 +73,10 @@ export function bindLookout(game) {
       if (sky.rain.visible) sky.animatePrecipitation(sky.rain,camera.position,15,2);
       if (sky.snow.visible) sky.animatePrecipitation(sky.snow,camera.position,2.1,1);
     }
+    if(view.iceStorm){
+      view.iceStorm.tick(dt,world,{pos:camera.position,yaw:camera.rotation.y},'watch');
+      view.stormView.update(view.iceStorm,dt);
+    }
     graphics.render(dt,view);
     $('lookout-load').hidden=world.chunks.size>=Math.min(49,(world.renderDistance*2+1)**2);
     frame=requestAnimationFrame(draw);
@@ -81,6 +92,7 @@ export function bindLookout(game) {
     cancelAnimationFrame(frame);
     const {world,daynight,frontierSky:sky}=view;
     world.terrainWorker?.terminate();
+    view.stormView?.dispose();
     if (sky) for (const m of [sky.rain,sky.snow]) {
       scene.remove(m);
       m.geometry.dispose();
@@ -92,7 +104,7 @@ export function bindLookout(game) {
     scene.background=null;
     scene.fog=null;
     graphics.sea.material=null;
-    env.storm.value=env.wetness.value=0;
+    env.storm.value=env.wetness.value=env.blizzard.value=0;
     camera.position.set(0,0,0);
     camera.rotation.set(0,0,0);
     pointer=view=null;
@@ -111,9 +123,13 @@ export function bindLookout(game) {
     const [,seed,,,,,,realm='overworld',weather]=places[select.value];
     const world=new DimensionManager(scene,seed,FRONTIER_VERSION).getOrCreate(realm);
     world.renderDistance=Math.min(8,settings.get('renderDistance'));
-    time.disabled=realm!=='overworld' || select.value==='cave';
+    time.disabled=realm!=='overworld' || select.value==='cave' || select.value==='vault';
     view={world,daynight:new DayNight(scene,world),scene,camera,settings,cameraFluid:select.value==='seabed'};
     if(select.value==='cave') view.inventory={selectedStack:{key:'torch'}};
+    if(select.value==='blizzard'){
+      view.iceStorm=new IceStorm();
+      view.stormView=new IceStormView(scene);
+    }
     if(weather){
       const sky=view.frontierSky=new FrontierSky(scene,seed);
       sky.kind=weather;
@@ -137,6 +153,8 @@ export function bindLookout(game) {
   select.onchange=()=>{
     if(!view)return;
     release();
+    if(select.value==='glacier' || select.value==='blizzard')time.value='.95';
+    if(select.value==='spires')time.value='.68';
     start();
   };
   $('lookout-close').onclick=close;

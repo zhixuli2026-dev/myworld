@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { atmosphere, env } from './environment.js';
 import { surfaces } from './surfaces.js';
+import { FROST_Z } from '../world/glacier.js';
 
 // Repeatable, world-aligned height samples. The ridges and distant trees share
 // the same coordinates. Only new strips call the terrain generator as we move.
 const STEP=10, HALF=102, LENGTH=2*HALF+1;
 const common = /* glsl */ `
   uniform float nearRadius;
+  uniform float polar;
   uniform vec3 observer;
   varying vec3 world;
   varying float zone;
@@ -15,7 +17,9 @@ const common = /* glsl */ `
     float r=max(d.x,d.y)/nearRadius;
     float h=p.y;
     h-=max(0.,h-75.)*.24*smoothstep(1.,2.6,r);
-    return h-4.*(1.-smoothstep(.86,1.17,r))-108.*(1.-smoothstep(.58,.88,r));
+    float cut=4.*(1.-smoothstep(.86,1.17,r))+108.*(1.-smoothstep(.58,.88,r));
+    float basin=mix(min(h,60.),h,smoothstep(.72,1.14,r));
+    return mix(h-cut,basin,polar);
   }
 `;
 const tint = /* glsl */ `
@@ -41,6 +45,11 @@ const terrainV = /* glsl */ `
   void main(){
     world=position;
     world.y=heightAt(position);
+    // Leave the steep inner walls to the stepped snow mesh.
+    if(polar>0. && biome<2.5){
+      float dist=length(world.xz-vec2(0.,${FROST_Z}.));
+      world.y=mix(world.y,min(60.,world.y),polar*(1.-smoothstep(113.,132.,dist)));
+    }
     slope=normal;
     zone=biome;
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -70,6 +79,15 @@ const terrainF = /* glsl */ `
       ground*=.76+.36*noise(st*.97);
     }
     vec3 lit=ground*(skyLight*.75+sunColor*max(dot(n,sunDir),0.)*.48);
+    float alpine=polar*smoothstep(.36,1.55,zone);
+    if(alpine>0.){
+      float rock=volume(world*vec3(.23,.12,.23));
+      float grain=volume(world*.94);
+      float dust=smoothstep(.22,.7,n.y*.76+rock*.68+grain*.31-.14);
+      vec3 frost=mix(vec3(.065,.10,.15),vec3(.67,.77,.87),dust);
+      frost*=(.69+.38*grain+.23*tree)*(.72+.28*n.y);
+      lit=mix(lit,frost*(skyLight*.9+sunColor*max(dot(n,sunDir),0.)*.44),alpine);
+    }
     gl_FragColor=vec4(haze(lit,eye),1.);
   }
 `;
@@ -124,6 +142,40 @@ function batch(scene,geometry,vertexShader,fragmentShader,uniforms) {
   return mesh;
 }
 
+// The ordinary 10-block grid smooths out the silhouette just beyond the
+// skating surface. Cache a two-block heightfield for the rim, with vertical
+// faces only where adjacent samples differ. No chunks or lighting are loaded.
+function glacierRim(gen) {
+  const step=2,r=134,n=r+1;
+  const heights=new Uint8Array(n*n);
+  const positions=[],indices=[];
+  const quad=(...vertices)=>{
+    const i=positions.length/3;
+    positions.push(...vertices);
+    indices.push(i,i+1,i+2,i,i+2,i+3);
+  };
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const x=i*step-r,z=j*step-r;
+    const distance=Math.hypot(x,z);
+    const h=distance>52 && distance<130 ? gen.heightAt(x,z+FROST_Z)+1 : 60;
+    const factor=Math.min(1,Math.max(0,(130-distance)/12));
+    heights[j*n+i]=Math.round(60+Math.max(0,h-60)*factor);
+  }
+  for(let j=1;j<n;j++)for(let i=1;i<n;i++){
+    const x=i*step-r,z=FROST_Z+j*step-r;
+    const k=j*n+i,h=heights[k],left=heights[k-1],back=heights[k-n];
+    if(h>62)quad(x,h,z, x,h,z+step, x+step,h,z+step, x+step,h,z);
+    if(h!==left)quad(x,left,z, x,left,z+step, x,h,z+step, x,h,z);
+    if(h!==back)quad(x,back,z, x,h,z, x+step,h,z, x+step,back,z);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geo.setAttribute('biome',new THREE.BufferAttribute(new Float32Array(positions.length/3).fill(3),1));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export class Horizon {
   constructor(scene) {
     const geometry = new THREE.PlaneGeometry(1,1,LENGTH-1,LENGTH-1);
@@ -133,6 +185,10 @@ export class Horizon {
     this.zones=new Float32Array(LENGTH*LENGTH);
     geometry.setAttribute('biome', new THREE.BufferAttribute(this.zones,1));
     this.mesh=batch(scene,geometry,terrainV,terrainF,uniforms);
+    this.rim=new THREE.Mesh(new THREE.BufferGeometry(),this.mesh.material);
+    this.rim.renderOrder=this.mesh.renderOrder;
+    this.rim.visible=false;
+    scene.add(this.rim);
     const trees=new THREE.InstancedBufferGeometry();
     trees.setAttribute('position',new THREE.Float32BufferAttribute([-1,-.41,0,1,-.41,0,-1,1,0,1,1,0],3));
     trees.setIndex([0,1,2,2,1,3]);
@@ -146,6 +202,12 @@ export class Horizon {
     this.mesh.visible=env.quality.value>0 && !env.realm.value && !env.submerged.value &&
       world.gen.localDecorations && position.y>49;
     this.trees.visible=this.mesh.visible && env.quality.value>=2;
+    this.rim.visible=this.mesh.visible && env.polar.value>0 && !!world.gen.glacier;
+    if(this.rim.visible && this.rimSeed!==world.gen.seed){
+      this.rim.geometry.dispose();
+      this.rim.geometry=glacierRim(world.gen);
+      this.rimSeed=world.gen.seed;
+    }
     if(!this.mesh.visible) return;
     this.radius.value=world.renderDistance*16;
     const x=Math.round(position.x/STEP), z=Math.round(position.z/STEP);
@@ -164,7 +226,8 @@ export class Horizon {
       } else {
         const s=world.gen.terrainAt(xx,zz);
         heights[index]=s.height+1;
-        zones[index]=s.biome==='badlands'||s.biome==='dunes' ? -1 : s.biome==='summit'||s.biome==='taiga'?1:0;
+        zones[index]=s.biome==='badlands'||s.biome==='dunes' ? -1 :
+          s.biome==='glacier' ? 2 : s.biome==='summit'||s.biome==='taiga'?1:0;
       }
       attr.setXYZ(index,xx,heights[index],zz);
     }
@@ -176,7 +239,7 @@ export class Horizon {
     let count=0;
     for(let j=0;j<LENGTH-1;j++)for(let i=0;i<LENGTH-1;i++) {
       const k=j*LENGTH+i,h=heights[k],bx=attr.getX(k),bz=attr.getZ(k);
-      if(h<64 || h>127 || zones[k]<0 || (bx-position.x)**2+(bz-position.z)**2>670*670) continue;
+      if(h<64 || h>127 || zones[k]<0 || zones[k]>1 || (bx-position.x)**2+(bz-position.z)**2>670*670) continue;
       let seed=Math.imul(bx,73856093)^Math.imul(bz,19349663);
       for(let q=0;q<3;q++){
         seed=Math.imul(seed^(seed>>>15),0x7feb352d)+0x9E3779B9|0;

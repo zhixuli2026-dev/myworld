@@ -91,7 +91,7 @@ try {
   assert.deepEqual(missing,[],'Texture array contains empty layers');
   await page.selectOption('#lookout-time','.5');
   const options=await page.locator('#lookout-place option').evaluateAll(nodes=>nodes.map(o=>o.value));
-  assert.ok(options.includes('seabed') && options.includes('alpine') && options.length>=12);
+  assert.ok(['seabed','alpine','glacier','blizzard','spires','vault'].every(id=>options.includes(id)));
   for(const id of [...options.slice(1),'camp']){
     await page.selectOption('#lookout-place',id);
     await page.locator('#lookout-load').waitFor({state:'hidden'});

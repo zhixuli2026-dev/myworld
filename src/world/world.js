@@ -11,6 +11,7 @@ import { CropGrowth } from './crop-growth.js';
 import { ItemStack } from '../inventory.js';
 import { FrontierGen, landmarkPoints, REGION_SIZE, SITES } from './frontier.js';
 import { featureCaches } from './frontier-sites.js';
+import { CACHE } from './glacier.js';
 import { createStation, restoreStation, serializeStation, stationItems, stationKind } from '../workstations.js';
 
 const RENDER_DISTANCE = 6; // 区块半径
@@ -292,6 +293,7 @@ export class World {
 
   _featureSupplies(x, y, z) {
     if (!(this.gen instanceof FrontierGen) || this.gen.version < 3) return null;
+    if(this.gen.glacier && x===CACHE.x && y===CACHE.y && z===CACHE.z)return CACHE.loot;
     const site = this.gen.siteInRegion(Math.floor(x / REGION_SIZE), Math.floor(z / REGION_SIZE));
     return featureCaches(site).find(({ point }) => point[0] === x && point[1] === y && point[2] === z)?.loot ?? null;
   }

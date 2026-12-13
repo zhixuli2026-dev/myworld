@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/smoke.mjs && node test/light.mjs",
+    "test": "node test/smoke.mjs && node test/light.mjs && node test/glacier.mjs",
     "test:browser": "node test/interact.mjs && node test/product.mjs && node test/dimension.mjs && node test/mobile.mjs && node test/achievements.mjs && node test/leaderboard.mjs && node test/ui-polish.mjs && node test/perf-package.mjs && node test/endgame.mjs && node test/expedition.mjs && node test/journey.mjs",
     "test:journey": "node test/journey.mjs",
     "test:gameplay": "node test/gameplay-logic.mjs && node test/gameplay-release.mjs && node test/gameplay-depth.mjs && node test/gameplay-regions.mjs && node test/gameplay-next.mjs",
@@ -19,7 +19,8 @@
     "test:stability": "node test/stability.mjs",
     "test:save-compat": "node test/save-compat.mjs",
     "test:render": "npm run build && node test/rendering.mjs",
-    "test:ci": "npm test && npm run test:browser && npm run test:gameplay && npm run test:stability && npm run test:save-compat && npm run test:render"
+    "test:glacier": "node test/glacier.mjs && node test/glacier-play.mjs",
+    "test:ci": "npm test && npm run test:browser && node test/glacier-play.mjs && npm run test:gameplay && npm run test:stability && npm run test:save-compat && npm run test:render"
   },
   "devDependencies": {
     "playwright": "^1.61.1",

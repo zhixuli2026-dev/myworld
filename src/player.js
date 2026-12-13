@@ -187,8 +187,11 @@ export class Player {
     // 输入
     const fwd = (this.keys['KeyW'] ? 1 : 0) - (this.keys['KeyS'] ? 1 : 0);
     const strafe = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
-    this.sneaking = !this.fly && !!(this.keys.ControlLeft || this.keys.ControlRight);
-    this.sprinting = !this.sneaking && !!this.keys['ShiftLeft'] && fwd > 0 && this.travelReserve > 0.75;
+    const trial=w.game?.iceTrial;
+    // A dedicated brake lets the player hold W without a browser shortcut.
+    this.sneaking = !this.fly && !!(this.keys.ControlLeft || this.keys.ControlRight || (trial?.visible && this.keys.KeyX));
+    const skateSprint=(trial?.visible || trial?.inGallery) && w.game.touch?.joystickVector?.y<-.83;
+    this.sprinting = !this.sneaking && !!(this.keys.ShiftLeft || skateSprint) && fwd > 0 && this.travelReserve > 0.75;
 
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let mx = (-sin * fwd + cos * strafe);
@@ -227,8 +230,11 @@ export class Player {
     const speedLevel = this.getEffectLevel('speed');
     if (speedLevel > 0) speed *= 1 + 0.2 * speedLevel;
     // 灵魂沙减速
+    let skating=false;
     if (this.onGround) {
       const below = w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y - 0.2), Math.floor(this.pos.z));
+      skating=below===B.lake_ice && !this.sneaking;
+        if(skating) speed*=trial?.storm?.slow>0 ? .75 : this.iceBoost>0 ? 2.94 : 2.02;
       if (below && BLOCKS[below]?.slow) speed *= 0.45;
       if (below === B.peat && !gear?.reedBoots) speed *= weather === 'rain' ? 0.63 : 0.82;
       if (below === B.snow && !gear?.warm) speed *= weather === 'snow' ? 0.68 : 0.84;
@@ -267,10 +273,11 @@ export class Player {
       this.vel.y = Math.max(-4, Math.min(4, this.vel.y));
     } else {
       // 水平：地面摩擦
-      const accel = this.onGround ? 40 : 12;
-      this.vel.x += (mx * speed - this.vel.x) * Math.min(1, accel * dt / speed * speed);
-      this.vel.z += (mz * speed - this.vel.z) * Math.min(1, accel * dt / speed * speed);
-      if (len === 0 && this.onGround) { this.vel.x *= 0.6; this.vel.z *= 0.6; }
+      const accel = skating ? (len===0 ? .81 : 4.25) : this.onGround ? 40 : 12;
+      const blend = skating ? 1-Math.exp(-accel*dt) : Math.min(1,accel*dt);
+      this.vel.x += (mx * speed - this.vel.x) * blend;
+      this.vel.z += (mz * speed - this.vel.z) * blend;
+      if (!skating && len === 0 && this.onGround) { this.vel.x *= 0.6; this.vel.z *= 0.6; }
       this.vel.y -= GRAVITY * dt;
       if (this.vel.y < -TERMINAL_VEL) this.vel.y = -TERMINAL_VEL;
       if (this.keys['Space'] && this.onGround) {
@@ -329,7 +336,7 @@ export class Player {
     this.camera.rotation.x = this.pitch;
 
     // 疾跑 FOV
-    const targetFov = this.sprinting ? this.baseFov + 8 : this.baseFov;
+    const targetFov = this.baseFov + (this.sprinting ? 8 : 0) + (this.iceBoost>0 ? 5 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.5) {
       this.camera.fov += (targetFov - this.camera.fov) * 0.2;
       this.camera.updateProjectionMatrix();

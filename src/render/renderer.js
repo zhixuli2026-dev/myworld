@@ -9,6 +9,7 @@ import { makeSky } from './sky.js';
 import { Display } from './display.js';
 import { updateMeadow } from './meadow.js';
 import { makeMotes } from './motes.js';
+import { iceUniforms } from './ice.js';
 
 const profiles = {
   performance: { quality: 0, shadows: 0, reflection: 0 },
@@ -118,7 +119,7 @@ export class WorldRenderer {
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     cam.matrixAutoUpdate = false;
     cam.matrix.copy(this.flip).multiply(camera.matrixWorld).multiply(this.flip);
-    cam.matrix.elements[13] += env.seaHeight.value*2;
+    cam.matrix.elements[13] += (env.polar.value>.95 ? 63 : env.seaHeight.value)*2;
     cam.matrixWorldNeedsUpdate = true;
     this.renderer.setRenderTarget(this.mirror);
     env.reflecting.value = true;
@@ -159,10 +160,17 @@ export class WorldRenderer {
     this.bright.setSize(glow?Math.ceil(w/4):1,glow?Math.ceil(h/4):1);
     this.blur.setSize(this.bright.width,this.bright.height);
     this.shadowPass(scene,camera);
+    iceUniforms.iceMirror.value=null;
+    iceUniforms.lakeReflection.value=false;
     if (fluids) this.reflectionPass(scene,camera,w,h);
     else {
       this.mirror.setSize(1,1);
       waterInputs.hasMirror.value=false;
+    }
+    if(waterInputs.hasMirror.value && env.polar.value>.95) {
+      iceUniforms.iceView.value.set(w,h);
+      iceUniforms.iceMirror.value=this.mirror.texture;
+      iceUniforms.lakeReflection.value=true;
     }
     r.setRenderTarget(this.opaque);
     r.render(scene,camera);

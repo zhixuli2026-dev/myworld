@@ -252,6 +252,12 @@
     </div>
     <button type="button" class="mc-btn" id="btn-play" disabled>进入新世界</button>
     <button type="button" class="mc-btn" id="btn-continue" style="display:none" disabled>继续选择的世界</button>
+    <button type="button" class="mc-btn" id="btn-ice">
+      <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M16 1L25 17 16 31 7 17Z" fill="#b6f7ff" stroke="#daffff"/><path d="M16 31 16 1 7 17Z" fill="#4faaca"/><path d="M7 17 25 17 16 31Z" fill="#6ebcd7"/><path d="M7 17 16 17 16 31Z" fill="#286889"/>
+      </svg>
+      <span>冰刺之地</span><small id="ice-title">追光竞速 · 独立存档</small>
+    </button>
     <button type="button" class="mc-btn" id="btn-lookout">光影预览</button>
     <div class="mc-btn" id="btn-copy-seed">复制种子</div>
     <div class="mc-btn" id="btn-daily">每日挑战</div>
@@ -297,6 +303,22 @@
   <div id="ecology-status" role="status" hidden></div>
   <div id="recovery-status" hidden></div>
   <div id="daily-status" hidden></div>
+  <section id="ice-hud" aria-label="冰刺之地竞速" hidden>
+    <div class="ice-panel">
+      <canvas width="216" height="216" id="ice-map" aria-label="冰拱赛道"></canvas>
+      <div class="ice-details">
+        <strong id="ice-stage"></strong>
+        <div id="ice-time"></div>
+        <div id="ice-record"></div>
+        <div class="ice-stat"><span id="ice-gems"></span><span id="ice-motion"></span></div>
+      </div>
+    </div>
+    <div id="ice-heading"><span id="ice-arrow">➤</span><span id="ice-dist"></span></div>
+    <div id="ice-help"></div>
+    <button type="button" id="ice-mode" aria-pressed="false">H · 冰刺雨挑战</button>
+    <div id="ice-alert" role="status" hidden></div>
+    <button type="button" id="ice-restart" hidden>重来</button>
+  </section>
   <div id="realm-trial-status" role="status" hidden></div>
   <section id="expedition-panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="expedition-heading">
     <header class="expedition-header">

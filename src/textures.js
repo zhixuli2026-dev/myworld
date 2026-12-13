@@ -1460,6 +1460,15 @@ function drawCatch(ctx, dark, light) {
   ctx.fillRect(11, 7, 1, 1);
 }
 
+for (const [id,rgb] of [['glacier',[76,174,214]],['lake_ice',[54,121,176]],['frost_lamp',[245,161,57]]]) {
+  generators[id]=(ctx,rand)=>{
+    noisyFill(ctx,rand,rgb,13);
+    ctx.fillStyle='rgba(255,255,255,.58)';
+    ctx.fillRect(0,0,16,2);ctx.fillRect(0,1,1,15);
+    for(let i=0;i<7;i++)ctx.fillRect(4+i,10-i,2,1);
+    if(id==='frost_lamp')ctx.fillRect(4,4,8,8);
+  };
+}
 export const textureNames = Object.keys(generators);
 export const textureIndex = {};
 textureNames.forEach((n, i) => (textureIndex[n] = i));

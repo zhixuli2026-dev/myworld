@@ -3,6 +3,7 @@ import { env, atmosphere, shadowCode } from './environment.js';
 import { surfaceDefines, surfaces } from './surfaces.js';
 import { waterFragment, waterInputs } from './water.js';
 import { geology } from './geology.js';
+import { iceUniforms, iceShader } from './ice.js';
 
 const vertex = /* glsl */ `
   attribute float shade;
@@ -100,6 +101,7 @@ const fragment = /* glsl */ `
   ${atmosphere}
   ${shadowCode}
   ${geology}
+  ${iceShader}
   uniform vec3 fogColor, observer;
   uniform float fogNear, fogFar, skyBrightness;
   void main() {
@@ -119,6 +121,18 @@ const fragment = /* glsl */ `
     vec3 N=vNormal;
     vec3 U=abs(N.x)>.5 ? vec3(0,0,1) : vec3(1,0,0);
     vec3 B=abs(N.y)>.5 ? vec3(0,0,1) : vec3(0,1,0);
+    if(id==T_GLACIER || id==T_LAKE_ICE || id==T_FROST_LAMP){
+      bool lake=id==T_LAKE_ICE && N.y>.9 && abs(vWorld.y-63.)<.01;
+      if(lake && reflecting)discard;
+      vec3 ice=crystal(vWorld,N,V,dist,U,B,lake);
+      if(id==T_FROST_LAMP){
+        float bevel=max(abs(tile.x-.5),abs(tile.y-.5));
+        float core=1.-smoothstep(.27,.445,bevel);
+        ice=mix(ice*.38,vec3(4.6,1.67,.32)*(1.+.065*sin(2.*seconds)),core);
+      }
+      gl_FragColor=vec4(aerial(ice,-V,dist,fogNear,fogFar,fogColor,vLight.x),1.);
+      return;
+    }
     vec2 orientation=vec2(st.x==tile.x ? 1. : -1.,1.);
     int slot=id;
     bool bank = (id==T_GRASS_SIDE || id==T_PEAT) && abs(N.y)<.5;
@@ -390,7 +404,7 @@ const fragment = /* glsl */ `
 
 function uniforms(atlas) {
   return {
-    ...env, ...surfaces,
+    ...env, ...surfaces, ...iceUniforms,
     map:{value:atlas.texture}, grid:{value:new THREE.Vector2(atlas.cols,atlas.rows)},
     skyBrightness:{value:1}, fogColor:{value:new THREE.Color()}, fogNear:{value:50}, fogFar:{value:100},
   };
